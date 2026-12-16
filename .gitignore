@@ -5,3 +5,4 @@
 *.tar.gz
 .pmlite/local.json
 .pmlite/*.tmp
+/desktop/target/

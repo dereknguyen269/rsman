@@ -1,5 +1,5 @@
 import {blank,parse,sync,query,build,curl} from './request.mjs'
-import {resolve,wire,previewPostman} from "./workspace.mjs"
+import {resolve,previewPostman} from "./workspace.mjs"
 const $=s=>document.querySelector(s),main=$('main'),url=$('#url'),dialog=$('dialog'),box=$('dialog textarea')
 let r=blank(),tab='Params'
 function element(parent,tag,text=''){
@@ -101,22 +101,36 @@ $('#exp').onclick=()=>show(true)
 $('#cancel').onclick=()=>dialog.close()
 $('#apply').onclick=async()=>{
   try{
-    if(box.readOnly)await navigator.clipboard.writeText(box.value)
+    if(box.readOnly){
+      try{await navigator.clipboard.writeText(box.value)}
+      catch{
+        box.focus();box.select()
+        if(!document.execCommand('copy'))throw Error('Press Command+C or Ctrl+C to copy the selected command.')
+      }
+    }
     else load(box.value)
     dialog.close()
   }catch(err){$('dialog p').textContent=err.message}
 }
-const token=location.hash.slice(1)||sessionStorage.getItem('session')
-if(token)sessionStorage.setItem('session',token)
-history.replaceState(null,'','/')
 const article=$('article')
 document.body.insertBefore($('#tools'),$('header').nextSibling)
 for(const selector of ['section:not(#tools)','nav','main','#error','hr','body>h3','body>small','pre'])article.append($(selector))
-async function api(op,body=''){
- const res=await fetch('/'+op,{method:'POST',headers:{'X-RESTman':token},body})
- const text=await res.text()
- if(!res.ok)throw Error(text)
- return text
+const invoke=window.__TAURI__?.core.invoke
+function api(op,body=null){
+ if(!invoke)throw Error('Open RESTman from its desktop executable.')
+ return invoke('workspace',{op,body})
+}
+function ask(message,initial){
+ const dialog=$('#question'), input=$('#answer')
+ $('#questionText').textContent=message
+ input.hidden=initial===undefined
+ input.value=initial??''
+ dialog.returnValue=''
+ return new Promise(resolve=>{
+   dialog.addEventListener('close',()=>resolve(dialog.returnValue==='ok'?(input.hidden?true:input.value.trim()):null),{once:true})
+   dialog.showModal()
+   if(!input.hidden)input.select()
+ })
 }
 let folders=[],envs={},recent=[],ready=false
 const env=$('#env'),tabs=[]
@@ -124,7 +138,7 @@ let current
 function resolved(){return resolve(r,envs[env.value]??{})}
 function button(parent,label,fn){
  const b=element(parent,'button',label)
- b.onclick=async()=>{try{await fn()}catch(e){$('#error').textContent=e.message}}
+ b.onclick=async()=>{try{await fn()}catch(e){$('#error').textContent=(e.message??String(e))}}
  return b
 }
 function activate(t){
@@ -145,8 +159,8 @@ function drawTabs(){
  for(const t of tabs){
   const b=button(bar,t.name,()=>{current.view=tab;activate(t)})
   if(t===current)b.className='active'
-  button(bar,'×',()=>{
-   if(JSON.stringify(t.r)!==JSON.stringify(t.source?.request??blank())&&!confirm('Discard unsaved changes?'))return
+  button(bar,'×',async()=>{
+   if(JSON.stringify(t.r)!==JSON.stringify(t.source?.request??blank())&&!await ask('Discard unsaved changes?'))return
    tabs.splice(tabs.indexOf(t),1)
    if(!tabs.length)openTab('Untitled')
    else if(t===current)activate(tabs.at(-1))
@@ -169,8 +183,8 @@ function drawTree(){
  }
  draw(folders,el)
 }
-function destination(){
- const path=prompt('Folder path, e.g. Personal / Users','Personal')
+async function destination(){
+ const path=await ask('Folder path, e.g. Personal / Users','Personal')
  if(!path)return
  let items=folders
  for(const name of path.split('/').map(x=>x.trim()).filter(Boolean)){
@@ -190,26 +204,26 @@ function persist(){
 function handler(id,fn){
  $(id).onclick=async()=>{
    $('#error').textContent=$('#status').textContent=''
-   try{await fn()}catch(e){$('#error').textContent=e.message}
+   try{await fn()}catch(e){$('#error').textContent=(e.message??String(e))}
  }
 }
-handler('#folder',()=>{if(destination())return persist()})
+handler('#folder',async()=>{if(await destination())return persist()})
 function checkSecrets(){
  const values=[r.secret,...r.headers.filter(h=>/authorization|cookie|api.key/i.test(h.key)).map(h=>h.value)]
- return !values.some(s=>s&&!s.includes('{{'))||confirm('This saves plaintext credentials to collections.json. Continue?')
+ return !values.some(s=>s&&!s.includes('{{'))||ask('This saves plaintext credentials to collections.json. Continue?')
 }
 handler('#save',async()=>{
- if(!checkSecrets())return
- const name=prompt('Request name',current.name)
+ if(!await checkSecrets())return
+ const name=await ask('Request name',current.name)
  if(!name)return
- const list=destination()
+ const list=await destination()
  if(!list)return
  const item={name,request:structuredClone(r)}
  list.push(item);current.source=item;current.name=name
  await persist()
 })
-handler('#update',()=>{
- if(current.source&&checkSecrets()){current.source.request=structuredClone(r);return persist()}
+handler('#update',async()=>{
+ if(current.source&&await checkSecrets()){current.source.request=structuredClone(r);return persist()}
 })
 function choices(value){
  env.replaceChildren(new Option('No environment',''))
@@ -233,7 +247,7 @@ handler('#commit',async()=>{
   const obj=v=>v&&typeof v==='object'&&!Array.isArray(v)
   if(!obj(next)||Object.entries(next).some(([k,v])=>!k||!obj(v)))throw Error('Use named objects')
   await saveEnv(next);$('#settings').close()
- }catch(e){$('#problem').textContent=e.message}
+ }catch(e){$('#problem').textContent=(e.message??String(e))}
 })
 const importer=$('#importer'),summary=$('#summary'),confirmImport=$('#confirmImport')
 let pending,busy=false,revision=0
@@ -299,20 +313,20 @@ confirmImport.onclick=async()=>{
    if(environment)env.value=environment
    importer.close()
    $('#status').textContent='Imported '+(folder?.name??environment)
- }catch(e){summary.textContent='Import failed. '+e.message}
+ }catch(e){summary.textContent='Import failed. '+(e.message??String(e))}
  finally{busy=false;controls.forEach(el=>el.disabled=false)}
 }
 handler('#send',async()=>{
- const t=current,copy=structuredClone(r),data=wire(resolved())
+ const t=current,copy=structuredClone(r),request=build(resolved())
  t.busy=true;$('#send').disabled=true
  const start=performance.now()
  try{
-  const response=await api('send',data)
+  const response=await invoke('send_request',{request})
   t.response=Math.round(performance.now()-start)+' ms\n'+response
   recent.unshift(copy);recent=recent.slice(0,50)
   $('#recent').replaceChildren()
   for(const item of recent)button($('#recent'),item.method+' '+item.url,()=>openTab('History',item))
- }catch(e){t.response=e.message}
+ }catch(e){t.response=e.message??String(e)}
  finally{
   t.busy=false
   if(t===current){$('#send').disabled=false;$('pre').textContent=t.response}
@@ -324,4 +338,4 @@ try{
  const prefs=JSON.parse(await api('local'))
  envs=Array.isArray(prefs)?{}:prefs
  choices('');drawTree();ready=true
-}catch(e){$('#error').textContent='Cannot open workspace. '+e.message}
+}catch(e){$('#error').textContent='Cannot open workspace. '+(e.message??String(e))}

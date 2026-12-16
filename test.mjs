@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {parse,build,curl,query,sync} from './request.mjs'
+import {parse,build,curl,query,sync} from './ui/request.mjs'
 for(const s of [
   "curl https://example.org",
   "curl 'https://example.org/?q=x&q=y' -H 'X: a' -H 'X: b' -b 'a=b' --compressed",
@@ -21,14 +21,14 @@ assert.equal(build(r).url,'https://example.org/?a=2&token=a%26b')
 r.auth='Bearer'
 assert.equal(build(r).headers[0][1],'Bearer a&b')
 for(const s of ["curl 'bad",'curl -d @file https://example.org','curl x | sh','curl -k x'])assert.throws(()=>parse(s))
-import {resolve,wire,postman} from './workspace.mjs'
+import {resolve,wire,postman} from './ui/workspace.mjs'
 const doc={info:{schema:'https://schema.getpostman.com/json/collection/v2.1.0/collection.json',name:'Demo'},auth:{type:'bearer',bearer:[{key:'token',value:'{{token}}'}]},item:[{name:'nested',item:[{name:'Create',request:{method:'POST',url:{raw:'{{base}}/users',query:[{key:'user',value:'{{user}}'},{key:'omit',disabled:true}]},header:[{key:'X-User',value:'{{user}}'}],body:{mode:'raw',raw:'{"name":"{{user}}"}',options:{raw:{language:'json'}}}}}]}]}
 const imported=postman(doc).folder.items[0].items[0].request
 const data=wire(resolve(imported,{base:'http://localhost',user:'Test',token:'abc'}))
 assert.equal(data,'POST\nhttp://localhost/users?user=Test\nX-User: Test\nAuthorization: Bearer abc\nContent-Type: application/json\n\n{"name":"Test"}')
 assert.throws(()=>resolve(imported,{}))
 assert.equal(imported.secret,'{{token}}')
-import {previewPostman} from './workspace.mjs'
+import {previewPostman} from './ui/workspace.mjs'
 import test from 'node:test'
 test('environment preview hides values and preserves existing names',()=>{
  const source={name:'Dev',_postman_variable_scope:'environment',values:[{key:'token',value:'secret123'},{key:'skip',enabled:false}]}

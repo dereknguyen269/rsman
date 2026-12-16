@@ -1,8 +1,24 @@
 # RESTman
 
-Run ./restman from your project folder (on Windows use .\restman.exe). Keep the terminal open. The executable opens your default browser. With --no-open, copy the printed session URL manually. Keep this URL private. Stop the process with Ctrl+C. Use a trusted project folder and one process per folder.
+RESTman is a desktop API client with a Rust backend and a Tauri window.
 
-RESTman keeps the existing .pmlite/ workspace directory so saved collections and environments carry over.
+## Build on macOS
+
+Install the Xcode Command Line Tools and the stable Rust toolchain. From the repository root run:
+
+```sh
+cargo install tauri-cli --version "^2" --locked
+cd desktop
+cargo tauri build --bundles app,dmg
+```
+
+Open RESTman.app from desktop/target/release/bundle/macos or use the DMG in desktop/target/release/bundle/dmg. The build follows the active Rust toolchain architecture, so an Apple Silicon Mac builds for ARM64 by default.
+
+Finder launches use the RESTman application data directory. To open an existing project and its .pmlite/ files, pass its directory to the executable:
+
+```sh
+./target/release/restman /path/to/project
+```
 
 ## Daily use
 
@@ -18,12 +34,8 @@ Import Postman accepts collection v2.1 JSON, nested folders, inherited supported
 
 Commit .pmlite/collections.json after reviewing it. This is one pretty-printed JSON tree. Values entered directly in URLs, bodies, headers or auth are stored verbatim. Use placeholders for secrets. The app stores environments unencrypted in .pmlite/local.json and creates .pmlite/.gitignore if absent. Verify local.json and *.tmp are ignored before committing. Avoid simultaneous editing or external changes while running. Reload to read external edits.
 
-The relay binds to a random IPv4 loopback port and checks the host, origin and a per-launch key. Requests use libcurl with TLS verification, no automatic redirects, a 60-second timeout and a 16 MiB limit each for request payload and response including headers. Responses display as text. System proxy settings may apply. No cloud storage.
+The desktop UI invokes Rust directly. Requests use reqwest with TLS verification, a 60-second timeout and a 16 MiB request and response limit. Redirects require a separate request.
 
-## Build and verify
+## Verification and releases
 
-Linux needs a C++17 compiler, Python 3, strip and libcurl development headers (Debian package libcurl4-openssl-dev). macOS uses Xcode command line tools and Python 3. Run sh build.sh. The executable dynamically links system libcurl. For Windows see the MSVC and vcpkg steps in .github/workflows/release.yml. Run python embed.py before configuring CMake on Windows.
-
-Run node --test test.mjs with Node 20+ and python3 smoke.py ./restman. Add --ui after the executable path with Python Playwright and Chromium installed. The smoke test uses disposable data and a local echo server. Startup measures process launch through the first HTML response. RSS excludes the browser. A true cold-cache test and time to interactive require separate measurement.
-
-GitHub Actions builds on main pushes, manual dispatch or version tags. A v-prefixed tag publishes archives after all builds pass. The workflow targets Linux x64, the current macos-latest runner architecture and Windows x64. Artifacts are unsigned.
+Run node --test test.mjs from the repository root and cargo test --manifest-path desktop/Cargo.toml. GitHub Actions builds the macOS DMG, Linux DEB and Windows installer. A version tag publishes the unsigned installers after all builds pass.

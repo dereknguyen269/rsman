@@ -38,3 +38,10 @@ details{margin-left:9px}#tabs{display:flex;gap:4px;overflow:auto;margin:14px 0}#
 #importer input{max-width:100%}#pasted{margin-top:12px;height:100px}#summary{max-height:28vh;background:#f6f7f9}
 #summary:empty{display:none}button:disabled{opacity:.5;cursor:default}
 </style>
+<dialog id=question aria-labelledby=questionText>
+<form method=dialog>
+<p id=questionText></p>
+<input id=answer aria-labelledby=questionText>
+<section><button class=active value=ok type=submit>OK</button><button value=cancel type=submit>Cancel</button></section>
+</form>
+</dialog>
