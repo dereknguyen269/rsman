@@ -1,0 +1,40 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><title>RESTman · Request editor</title>
+<style>
+*{box-sizing:border-box}body{max-width:940px;margin:6vh auto;padding:0 4%;font:15px system-ui;color:#192b36;background:#f6f7f9}
+header,section,nav,.row{display:flex;gap:8px;align-items:center;margin:10px 0}header{justify-content:space-between}h1{font-size:20px}button,input,select,textarea{padding:11px;border:1px solid #ced6dc;border-radius:6px;background:white;color:inherit;font:inherit;min-width:0}
+input,textarea{flex:1;font:14px monospace}input[type=checkbox]{flex:none;accent-color:#09775e}button,select{cursor:pointer}button:hover{border-color:#09775e}.active,#send,#apply{background:#096c57;color:white}textarea{width:100%;height:180px}nav{flex-wrap:wrap;margin-top:26px}main{min-height:220px}small,p{color:#536673}pre{white-space:pre-wrap;overflow-wrap:anywhere}dialog{width:min(600px,95%);border:0;border-radius:10px}dialog::backdrop{background:#14233166}#error{color:#a32d21}section{flex-wrap:wrap}#url{min-width:140px}
+</style>
+<header><h1>RESTman</h1><div><button id=imp>Import cURL</button> <button id=exp>Export</button></div></header>
+<section><select id=method aria-label=Method></select><input id=url placeholder="https://api.example.com" aria-label=URL><button id=send>Send</button></section>
+<nav></nav><main></main><p id=error role=alert></p><hr>
+<h3>Response</h3><small>Local transport · Exported commands and saved requests can include credentials. Use {{variables}} for secrets.</small><pre></pre>
+<dialog><h3>cURL · Bash</h3><textarea aria-label="cURL command"></textarea><p role=alert></p><button id=cancel>Close</button> <button id=apply>Import</button></dialog>
+<script type=module src=editor.mjs></script>
+<style>
+body{max-width:1400px;margin:3vh auto;padding:0 3%}
+.grid{display:grid;grid-template-columns:235px minmax(0,1fr);gap:28px}
+aside{border-right:1px solid #dce2e5;padding-right:14px}
+aside button,#tabs button{font-size:13px;padding:7px}
+aside button{display:block;background:transparent;border:0;text-align:left;width:100%;overflow-wrap:anywhere}
+aside button:hover{background:#e1ebe9}
+summary{cursor:pointer;font-weight:600;padding:7px 0;overflow-wrap:anywhere}
+details{margin-left:9px}#tabs{display:flex;gap:4px;overflow:auto;margin:14px 0}#tabs button{white-space:nowrap}
+#status{font-size:13px;color:#096c57}pre{max-height:47vh;overflow:auto;background:#fff;padding:14px}
+@media(max-width:760px){.grid{display:flex;flex-direction:column-reverse}aside{border:0}button,select{padding:8px}}
+</style>
+<section id=tools><select id=env aria-label=Environment></select><button id=manage>Environments</button><button id=save>Save as…</button><button id=update>Save</button><button id=postman>Import Postman</button><span id=status></span></section>
+<div class=grid><aside><h3>Collections</h3><button id=folder>＋ New folder</button><div id=tree></div><h3>History</h3><div id=recent></div></aside><article><div id=tabs></div></article></div>
+<dialog id=settings><h3>Environments</h3><p>JSON object of named environments. Values are saved in plaintext in .pmlite/local.json. Keep it out of Git.</p><textarea aria-label="Environment JSON"></textarea><p id=problem></p><button id=back>Cancel</button> <button id=commit>Save environments</button></dialog>
+<dialog id=importer aria-labelledby=importTitle>
+<h2 id=importTitle>Import from Postman</h2>
+<p>Choose a Collection v2.1 or Environment export, or paste its JSON below.</p>
+<input type=file accept=".json,application/json" id=file aria-label="Postman export">
+<textarea id=pasted placeholder="Paste Postman JSON" aria-label="Paste Postman JSON"></textarea>
+<pre id=summary aria-live=polite></pre>
+<p>Review requests for secrets before committing collections.json. Variables are stored locally in plaintext. Scripts never run.</p>
+<button id=dismiss>Cancel</button> <button id=preview>Preview</button> <button class=active id=confirmImport disabled>Import</button>
+</dialog>
+<style>
+#importer input{max-width:100%}#pasted{margin-top:12px;height:100px}#summary{max-height:28vh;background:#f6f7f9}
+#summary:empty{display:none}button:disabled{opacity:.5;cursor:default}
+</style>

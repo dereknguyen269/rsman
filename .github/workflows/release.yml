@@ -1,0 +1,65 @@
+name: RESTman
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      matrix:
+        os: [ubuntu-22.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: node --test test.mjs
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcurl4-openssl-dev
+          pip install playwright
+          python -m playwright install --with-deps chromium
+      - if: runner.os != 'Windows'
+        run: |
+          sh build.sh
+          python smoke.py ./restman ${{ runner.os == 'Linux' && '--ui' || '' }}
+          tar czf restman-$(uname -s)-$(uname -m).tar.gz restman README.md
+      - if: runner.os == 'Windows'
+        run: |
+          python embed.py
+          vcpkg install "curl[core,schannel]:x64-windows-static"
+          if ($LASTEXITCODE) { exit 1 }
+          cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static
+          cmake --build build --config Release
+          python smoke.py build/Release/restman.exe
+          if ($LASTEXITCODE) { exit 1 }
+          Compress-Archive -Path build/Release/restman.exe,README.md -DestinationPath restman-Windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: restman-${{ matrix.os }}
+          path: |
+            restman-*.zip
+            restman-*.tar.gz
+          if-no-files-found: error
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: dist
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

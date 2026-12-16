@@ -1,0 +1,60 @@
+import assert from 'node:assert/strict'
+import {parse,build,curl,query,sync} from './request.mjs'
+for(const s of [
+  "curl https://example.org",
+  "curl 'https://example.org/?q=x&q=y' -H 'X: a' -H 'X: b' -b 'a=b' --compressed",
+  "curl https://example.org --json '{\"name\":\"Sam\"}'",
+  "curl https://example.org -d a=b -d a=c",
+  "curl -XPUT https://example.org -u a:b:c --data-raw '@raw'",
+  "curl https://example.org -H \"X: O'Brien\""
+]){
+  const r=parse(s)
+  assert.deepEqual(build(parse(curl(r))),build(r))
+}
+const r=parse('curl https://example.org?a=1#top')
+r.params[0].on=false
+assert.equal(query(r.url,r.params),'https://example.org#top')
+sync(r,'https://example.org?a=2')
+assert.equal(r.params.length,2)
+r.auth='API key';r.key='token';r.secret='a&b';r.location='Query'
+assert.equal(build(r).url,'https://example.org/?a=2&token=a%26b')
+r.auth='Bearer'
+assert.equal(build(r).headers[0][1],'Bearer a&b')
+for(const s of ["curl 'bad",'curl -d @file https://example.org','curl x | sh','curl -k x'])assert.throws(()=>parse(s))
+import {resolve,wire,postman} from './workspace.mjs'
+const doc={info:{schema:'https://schema.getpostman.com/json/collection/v2.1.0/collection.json',name:'Demo'},auth:{type:'bearer',bearer:[{key:'token',value:'{{token}}'}]},item:[{name:'nested',item:[{name:'Create',request:{method:'POST',url:{raw:'{{base}}/users',query:[{key:'user',value:'{{user}}'},{key:'omit',disabled:true}]},header:[{key:'X-User',value:'{{user}}'}],body:{mode:'raw',raw:'{"name":"{{user}}"}',options:{raw:{language:'json'}}}}}]}]}
+const imported=postman(doc).folder.items[0].items[0].request
+const data=wire(resolve(imported,{base:'http://localhost',user:'Test',token:'abc'}))
+assert.equal(data,'POST\nhttp://localhost/users?user=Test\nX-User: Test\nAuthorization: Bearer abc\nContent-Type: application/json\n\n{"name":"Test"}')
+assert.throws(()=>resolve(imported,{}))
+assert.equal(imported.secret,'{{token}}')
+import {previewPostman} from './workspace.mjs'
+import test from 'node:test'
+test('environment preview hides values and preserves existing names',()=>{
+ const source={name:'Dev',_postman_variable_scope:'environment',values:[{key:'token',value:'secret123'},{key:'skip',enabled:false}]}
+ const plan=previewPostman('\uFEFF'+JSON.stringify(source),[],{Dev:{}})
+ assert.equal(plan.environment,'Dev (2)')
+ assert.deepEqual(plan.variables,{token:'secret123'})
+ assert.ok(!plan.summary.includes('secret123'))
+})
+test('nested requests, disabled rows, path variables and unsupported requests',()=>{
+ const source=structuredClone(doc)
+ source.variable=[{key:'base',value:'http://localhost'}]
+ const nested=source.item[0].item
+ nested.push({name:'Upload',request:{url:'http://localhost',body:{mode:'formdata'}}},
+ {name:'Private',request:{url:'http://localhost',auth:{type:'oauth2'}}},
+ {name:'Public',request:{url:{raw:'{{base}}/items/:id/:sub?q=1',variable:[{key:'id',value:'a/b'}]},auth:{type:'noauth'}}})
+ const plan=previewPostman(JSON.stringify(source),[{name:'Demo'}],{})
+ assert.equal(plan.folder.name,'Demo (2)')
+ assert.equal(plan.environment,'Demo (2)')
+ const items=plan.folder.items[0].items
+ assert.equal(items.length,2)
+ assert.equal(items[0].request.params[1].on,false)
+ assert.equal(items[1].request.auth,'None')
+ assert.equal(items[1].request.url,'{{base}}/items/a%2Fb/{{sub}}?q=1')
+ assert.match(plan.summary,/Skipped Upload/)
+ assert.match(plan.summary,/Skipped Private/)
+})
+test('reject malformed or unsupported exports before writing',()=>{
+ for(const s of ['{','null','{}',JSON.stringify({info:doc.info,item:[]})])assert.throws(()=>previewPostman(s,[],{}))
+})
