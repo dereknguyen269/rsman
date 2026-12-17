@@ -31,9 +31,13 @@ jobs:
           APPLE_SIGNING_IDENTITY: '-'
         run: |
           cargo tauri build --bundles dmg
-          codesign --verify --deep --strict --verbose=2 target/release/bundle/macos/RESTman.app
+          mount_dir=$(mktemp -d)
+          trap 'hdiutil detach "$mount_dir" >/dev/null 2>&1 || true; rmdir "$mount_dir" || true' EXIT
           for image in target/release/bundle/dmg/*.dmg; do
             hdiutil verify "$image"
+            hdiutil attach -readonly -nobrowse -mountpoint "$mount_dir" "$image"
+            codesign --verify --deep --strict --verbose=2 "$mount_dir/RESTman.app"
+            hdiutil detach "$mount_dir"
           done
       - if: runner.os == 'Linux'
         working-directory: desktop
