@@ -1,6 +1,7 @@
+import {readResponse,responseView} from './response.mjs'
 import {blank,parse,sync,query,build,curl} from './request.mjs'
 import {resolve,previewPostman} from "./workspace.mjs"
-const $=s=>document.querySelector(s),main=$('main'),url=$('#url'),dialog=$('dialog'),box=$('dialog textarea')
+const $=s=>document.querySelector(s),main=$('main'),url=$('#url'),dialog=$('#curlDialog'),box=$('#curlDialog textarea')
 let r=blank(),tab='Params'
 function element(parent,tag,text=''){
   const e=document.createElement(tag)
@@ -25,7 +26,7 @@ function field(parent,obj,key,label,change=()=>{},type='text'){
 }
 function table(name){
   const list=r[name]
-  function update(){if(name==='params')url.value=r.url=query(r.url,list)}
+  function update(){if(name==='params'){url.value=r.url=query(r.url,list);paintUrl()}}
   function row(item){
     const line=element(main,'div')
     line.className='row'
@@ -40,7 +41,9 @@ function table(name){
     check.onchange=()=>{item.on=check.checked;edit()}
     field(line,item,'key','Key',edit)
     field(line,item,'value','Value',edit)
-    element(line,'button','Remove').onclick=()=>{
+    const remove=element(line,'button','×')
+    remove.setAttribute('aria-label','Remove row')
+    remove.onclick=()=>{
       if(list.includes(item))list.splice(list.indexOf(item),1)
       update();render()
     }
@@ -51,11 +54,14 @@ function table(name){
 function render(){
   drawTabs()
   url.value=r.url
+  paintUrl()
   select($('#method'),'method',['GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS'])
-  $('nav').replaceChildren()
+  $('#method').dataset.method=r.method
+  drawTree()
+  $('#requestTabs').replaceChildren()
   for(const t of ['Params','Headers','Auth','Body']){
-    const b=element($('nav'),'button',t)
-    b.classList.toggle('active',t===tab)
+    const b=element($('#requestTabs'),'button',t)
+    b.setAttribute('aria-pressed',t===tab)
     b.onclick=()=>{tab=t;render()}
   }
   main.replaceChildren()
@@ -76,11 +82,11 @@ function render(){
     }
   }else table(tab.toLowerCase())
 }
-url.oninput=()=>{sync(r,url.value);if(tab==="Params"){main.replaceChildren();table('params')}}
+url.oninput=()=>{sync(r,url.value);paintUrl();if(tab==="Params"){main.replaceChildren();table('params')}}
 function load(s){
   const next=parse(s)
   openTab("Imported",next);tab=r.type==='None'?'Params':'Body'
-  $('#error').textContent=$('pre').textContent=''
+  $('#error').textContent=''
   render()
 }
 url.onpaste=e=>{
@@ -112,9 +118,6 @@ $('#apply').onclick=async()=>{
     dialog.close()
   }catch(err){$('dialog p').textContent=err.message}
 }
-const article=$('article')
-document.body.insertBefore($('#tools'),$('header').nextSibling)
-for(const selector of ['section:not(#tools)','nav','main','#error','hr','body>h3','body>small','pre'])article.append($(selector))
 const invoke=window.__TAURI__?.core.invoke
 function api(op,body=null){
  if(!invoke)throw Error('Open RESTman from its desktop executable.')
@@ -143,8 +146,7 @@ function button(parent,label,fn){
 }
 function activate(t){
  current=t;r=t.r;tab=t.view||'Params'
- $('pre').textContent=t.response||''
- $('#send').disabled=!!t.busy
+ responseView(t)
  $('#error').textContent=''
  render()
 }
@@ -157,9 +159,11 @@ function drawTabs(){
  const bar=$('#tabs')
  bar.replaceChildren()
  for(const t of tabs){
-  const b=button(bar,t.name,()=>{current.view=tab;activate(t)})
-  if(t===current)b.className='active'
-  button(bar,'×',async()=>{
+  const group=element(bar,'div')
+  group.className=t===current?'open-tab selected':'open-tab'
+  const b=button(group,t.name,()=>{if(current!==t){current.view=tab;activate(t)}})
+  b.setAttribute('aria-pressed',t===current)
+  button(group,'×',async()=>{
    if(JSON.stringify(t.r)!==JSON.stringify(t.source?.request??blank())&&!await ask('Discard unsaved changes?'))return
    tabs.splice(tabs.indexOf(t),1)
    if(!tabs.length)openTab('Untitled')
@@ -170,15 +174,35 @@ function drawTabs(){
  button(bar,'＋',()=>openTab('Untitled'))
  $('#update').disabled=!current?.source
 }
+function requestRow(parent,item,action){
+ const b=button(parent,'',action)
+ b.className='request-row'
+ const method=element(b,'span',item.request.method)
+ method.className='method'
+ method.dataset.method=item.request.method
+ element(b,'span',item.name).className='request-name'
+ b.title=item.name
+ if(current?.source===item)b.setAttribute('aria-current','true')
+ return b
+}
+function openSaved(item){
+ const existing=tabs.find(t=>t.source===item)
+ if(existing && current!==existing){current.view=tab;activate(existing)}
+ else if(!existing)openTab(item.name,item.request,item)
+}
 function drawTree(){
- const el=$('#tree');el.replaceChildren()
- function draw(list,parent){
+ const el=$('#tree')
+ const expanded=new Map([...el.querySelectorAll('details')].map(d=>[d.dataset.path,d.open]))
+ el.replaceChildren()
+ if(!folders.length)element(el,'p','No saved requests yet.').className='empty'
+
+ function draw(list,parent,path=[]){
   for(const item of list){
    if(item.items){
-    const d=element(parent,'details');d.open=true
+    const d=element(parent,'details');d.dataset.path=JSON.stringify([...path,item.name]);d.open=expanded.get(d.dataset.path)??true
     element(d,'summary',item.name)
-    draw(item.items,d)
-   }else button(parent,item.request.method+'  '+item.name,()=>openTab(item.name,item.request,item))
+    draw(item.items,d,[...path,item.name])
+   }else requestRow(parent,item,()=>openSaved(item))
   }
  }
  draw(folders,el)
@@ -203,7 +227,7 @@ function persist(){
 }
 function handler(id,fn){
  $(id).onclick=async()=>{
-   $('#error').textContent=$('#status').textContent=''
+   $('#error').textContent=''
    try{await fn()}catch(e){$('#error').textContent=(e.message??String(e))}
  }
 }
@@ -318,20 +342,99 @@ confirmImport.onclick=async()=>{
 }
 handler('#send',async()=>{
  const t=current,copy=structuredClone(r),request=build(resolved())
- t.busy=true;$('#send').disabled=true
+ if(t.busy)return
+ t.busy=true;responseView(t)
  const start=performance.now()
  try{
   const response=await invoke('send_request',{request})
-  t.response=Math.round(performance.now()-start)+' ms\n'+response
+  t.response=readResponse(response,Math.round(performance.now()-start))
+  t.responseError=null
   recent.unshift(copy);recent=recent.slice(0,50)
   $('#recent').replaceChildren()
-  for(const item of recent)button($('#recent'),item.method+' '+item.url,()=>openTab('History',item))
- }catch(e){t.response=e.message??String(e)}
+  for(const item of recent)requestRow($('#recent'),{name:item.url,request:item},()=>openTab('History',item))
+ }catch(e){t.response=null;t.responseError=e.message??String(e)}
  finally{
   t.busy=false
-  if(t===current){$('#send').disabled=false;$('pre').textContent=t.response}
+  if(t===current)responseView(t)
  }
 })
+function paintUrl(){
+ const preview=$('#urlPreview')
+ const content=document.createElement('span')
+ for(const part of url.value.split(/({{[^{}]+}})/g)){
+   if(part.startsWith('{{')&&part.endsWith('}}'))element(content,'mark',part)
+   else content.append(part)
+ }
+ preview.replaceChildren(content)
+ preview.scrollLeft=url.scrollLeft
+}
+url.addEventListener('scroll',()=>{$('#urlPreview').scrollLeft=url.scrollLeft})
+
+handler('#newRequest',()=>{openTab('Untitled');url.focus()})
+function showLibrary(history){
+ $('#collectionView').hidden=history
+ $('#historyView').hidden=!history
+ for(const [id,active] of [['#apiRail',!history],['#logRail',history]]){
+   $(id).classList.toggle('current',active)
+   $(id).setAttribute('aria-pressed',active)
+ }
+}
+handler('#apiRail',()=>showLibrary(false))
+handler('#logRail',()=>showLibrary(true))
+for(const b of document.querySelectorAll('#responseTabs button')){
+ b.onclick=()=>{current.responseTab=b.dataset.view;responseView(current)}
+}
+const searchDialog=$('#searchDialog'),searchInput=$('#searchInput')
+function searchRequests(){
+ const results=$('#searchResults')
+ results.replaceChildren()
+ const terms=searchInput.value.toLowerCase().trim().split(/\s+/).filter(Boolean)
+ function visit(items,path=[]){
+   for(const item of items){
+     if(item.items){visit(item.items,[...path,item.name]);continue}
+     const text=[...path,item.name,item.request.method,item.request.url].join(' ').toLowerCase()
+     if(terms.every(term=>text.includes(term)))requestRow(results,item,()=>{searchDialog.close();openSaved(item)})
+   }
+ }
+ visit(folders)
+ if(!results.children.length)element(results,'p','No matching saved requests.').className='empty'
+}
+handler('#search',()=>{searchInput.value='';searchRequests();searchDialog.showModal();searchInput.focus()})
+searchInput.oninput=searchRequests
+searchInput.onkeydown=e=>{if(e.key==='Enter')$('#searchResults button')?.click()}
+$('#closeSearch').onclick=()=>searchDialog.close()
+const mac=/Mac|iPhone|iPad/.test(navigator.platform)
+if(!mac){
+ for(const key of document.querySelectorAll('kbd[data-shortcut]'))key.textContent='Ctrl+'+key.dataset.shortcut
+}
+document.addEventListener('keydown',event=>{
+ if(!(event.metaKey||event.ctrlKey)||document.querySelector('dialog[open]'))return
+ if(event.key.toLowerCase()==='k'){
+   event.preventDefault()
+   $('#search').click()
+ }else if(event.key==='Enter'){
+   event.preventDefault()
+   $('#send').click()
+ }
+})
+const resize=$('#resize')
+function sidebarWidth(width){
+ const value=Math.round(Math.max(160,Math.min(360,width)))
+ document.documentElement.style.setProperty('--sidebar',value+'px')
+ resize.setAttribute('aria-valuenow',value)
+}
+resize.onpointerdown=event=>{
+ resize.setPointerCapture(event.pointerId)
+ const start=event.clientX,width=$('.sidebar').offsetWidth
+ resize.onpointermove=move=>sidebarWidth(width+move.clientX-start)
+}
+resize.onlostpointercapture=()=>{resize.onpointermove=null}
+resize.onkeydown=event=>{
+ if(!['ArrowLeft','ArrowRight'].includes(event.key))return
+ event.preventDefault()
+ sidebarWidth($('.sidebar').offsetWidth+(event.key==='ArrowLeft'?-10:10))
+}
+
 openTab('Untitled')
 try{
  folders=JSON.parse(await api('load'))

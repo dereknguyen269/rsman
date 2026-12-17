@@ -58,3 +58,13 @@ test('nested requests, disabled rows, path variables and unsupported requests',(
 test('reject malformed or unsupported exports before writing',()=>{
  for(const s of ['{','null','{}',JSON.stringify({info:doc.info,item:[]})])assert.throws(()=>previewPostman(s,[],{}))
 })
+
+import {readResponse} from './ui/response.mjs'
+test('response layout preserves HTTP errors and measures UTF-8 bodies',()=>{
+ const parsed=readResponse('HTTP/1.1 403 Forbidden\ncontent-type: text/html\n\n<h1>Cấm</h1>\n\nDetails',416)
+ assert.equal(parsed.status,'403 Forbidden')
+ assert.deepEqual(parsed.headers,['content-type: text/html'])
+ assert.equal(parsed.body,'<h1>Cấm</h1>\n\nDetails')
+ assert.equal(parsed.bytes,Buffer.byteLength(parsed.body))
+ assert.equal(parsed.elapsed,416)
+})
