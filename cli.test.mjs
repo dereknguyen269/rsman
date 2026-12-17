@@ -1,0 +1,105 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {mkdtemp,mkdir,readFile,rm,writeFile} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {createServer} from 'node:http'
+import {gzipSync} from 'node:zlib'
+import {execFile} from 'node:child_process'
+import {promisify} from 'node:util'
+import {blank} from './ui/request.mjs'
+import {junit} from './cli/restman.mjs'
+import {evaluate} from './ui/checks.mjs'
+import {ChainVariables} from './ui/chain.mjs'
+
+const invoke = promisify(execFile)
+
+test('collection CLI chains values across requests and reports JUnit',async t=>{
+ const workspace = await mkdtemp(join(tmpdir(),'restman-cli-'))
+ t.after(()=>rm(workspace,{recursive:true,force:true}))
+ await mkdir(join(workspace,'.pmlite'))
+ const server=createServer((req,res)=>{
+   res.setHeader('Content-Type','application/json')
+   if(req.url==='/first'){
+     res.setHeader('Content-Encoding','gzip')
+     res.setHeader('X-Session','test-session')
+     res.end(gzipSync('{"data":{"id":"a&b"}}'));return
+   }
+   if(req.url==='/next?id=a%26b' && req.headers.authorization==='Bearer test-session'){
+     res.statusCode=201;res.end('{"ok":true}');return
+   }
+   res.statusCode=404
+   res.end('{}')
+ })
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
+ t.after(()=>server.close())
+ const baseUrl='http://127.0.0.1:'+server.address().port
+ const create={...blank(),url:'{{base}}/first',
+   assertions:[{target:'status',operator:'equals',expected:'200'},{target:'json',operator:'exists',path:'/data/id'}],
+   captures:[{source:'json',name:'id',path:'/data/id'},{source:'header',name:'token',path:'X-Session'}]}
+ const next={...blank(),url:'{{base}}/next?id={{id}}',queryFromParams:true,
+   params:[{key:'id',value:'{{id}}',on:true}],auth:'Bearer',secret:'{{token}}',
+   assertions:[{target:'status',operator:'equals',expected:'201'},{target:'time',operator:'lessThan',expected:'5000'}],
+   testScript:'test("JSON & result", response.json.ok === true)'}
+ await writeFile(join(workspace,'.pmlite','collections.json'),JSON.stringify([
+   {name:'API',items:[{name:'First',request:create},{name:'Next',request:next}]},
+   {name:'Other',items:[{name:'Broken',request:{...blank(),url:'{{base}}/bad'}}]}
+ ]))
+ await writeFile(join(workspace,'.pmlite','local.json'),JSON.stringify({Local:{base:'http://127.0.0.1:1'}}))
+ const overrides=join(workspace,'env.json'), report=join(workspace,'junit.xml')
+ await writeFile(overrides,JSON.stringify({base:baseUrl}))
+ const args=['cli/restman.mjs','--workspace',workspace,'--env','Local','--env-file',overrides,'--junit',report]
+ let result=await invoke(process.execPath,[...args,'--collection','API','--allow-scripts'])
+ assert.match(result.stdout,/PASS API \/ Next/)
+ let xml=await readFile(report,'utf8')
+ assert.match(xml,/tests="7" failures="0" skipped="0"/)
+ assert.match(xml,/JSON &amp; result/)
+ assert.ok(!xml.includes('test-session'))
+ result=await invoke(process.execPath,[...args,'--collection','API'])
+ assert.match(result.stdout,/SKIP JavaScript/)
+ xml=await readFile(report,'utf8')
+ assert.match(xml,/skipped="1"/)
+ await assert.rejects(invoke(process.execPath,[...args,'--collection','Other']),{code:1})
+ assert.match(await readFile(report,'utf8'),/failures="1"/)
+})
+
+test('capture results are atomic and failed assertions skip captures',async()=>{
+ const response={status:'200 OK',elapsed:12,headers:['X-Test: synthetic'],body:'{"nested":{"a/b":42}}'}
+ let result=await evaluate({captures:[{source:'json',name:'item',path:'/nested/a~1b'},{source:'header',name:'id',path:'x-test'}]},response)
+ assert.equal(result.values.item,'42')
+ assert.equal(result.values.id,'synthetic')
+ result=await evaluate({assertions:[{target:'time',operator:'atMost',expected:'10'}],captures:[{source:'header',name:'id',path:'X-Test'}]},response)
+ assert.deepEqual(result.results.map(r=>r.state),['fail','skip'])
+ assert.deepEqual(result.values,{})
+ result=await evaluate({captures:[{source:'header',name:'id',path:'X-Test'},{source:'json',name:'missing',path:'/absent'}]},response)
+ assert.deepEqual(result.values,{})
+})
+
+test('captured variables are scoped and superseded by newer sends',()=>{
+ const chain=new ChainVariables()
+ const first=chain.begin('staging',['id'])
+ const second=chain.begin('staging',['id'])
+ first({id:'stale'})
+ assert.equal(chain.values('staging',{id:'fallback'}).id,undefined)
+ second({id:'new'})
+ assert.equal(chain.values('staging',{}).id,'new')
+ assert.equal(chain.values('prod',{}).id,undefined)
+ chain.clear('staging')
+ second({id:'late'})
+ assert.equal(chain.values('staging',{}).id,undefined)
+})
+
+test('JUnit escapes names and omits invalid XML characters',()=>{
+ assert.match(junit([{path:['A&B'],elapsed:100,results:[{name:'<x>',state:'fail',detail:'invalid\u0000'}]}]),
+  /classname="A&amp;B" name="&lt;x&gt;"><failure message="invalid"/)
+})
+
+test('large JSON IDs are captured without rounding',async()=>{
+ const response={status:'200 OK',elapsed:12,headers:[],body:'{"id":9007199254740993}'}
+ const assertion={target:'json',operator:'equals',expected:'9007199254740993',path:'/id'}
+ const capture={name:'id',source:'json',path:'/id'}
+ const result=await evaluate({assertions:[assertion],captures:[capture]},response)
+ assert.equal(result.values.id,'9007199254740993')
+ const wrong=await evaluate({assertions:[{...assertion,expected:'9007199254740992'}]},response)
+ assert.equal(wrong.results[0].state,'fail')
+})

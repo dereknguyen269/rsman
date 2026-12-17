@@ -10,7 +10,7 @@
 <body>
 <header class="top-bar">
   <strong>RESTman</strong><span class="workspace-name">/ Local workspace</span>
-  <button id="search" class="search-button">Search requests <kbd data-shortcut="K">⌘K</kbd></button>
+  <button id="search" class="search-button">Command palette <kbd data-shortcut="K">⌘K</kbd></button>
   <label class="environment">Env <select id="env" aria-label="Environment"><option value="">None</option></select></label>
 </header>
 <div class="workspace">
@@ -67,6 +67,7 @@
           <button data-view="Raw" aria-pressed="false">Raw</button>
           <button data-view="Headers" aria-pressed="false">Headers</button>
           <button data-view="Timeline" aria-pressed="false">Timeline</button>
+          <button data-view="Tests" aria-pressed="false">Tests</button>
         </nav>
         <pre id="responseOutput" tabindex="0">Send a request to see its response.</pre>
       </section>
@@ -75,9 +76,10 @@
 </div>
 <footer><span>Local workspace</span><span id="status" role="status">Saved requests live in .pmlite</span></footer>
 <dialog id="searchDialog" aria-labelledby="searchTitle">
-  <h2 id="searchTitle">Search requests</h2>
-  <input id="searchInput" type="search" placeholder="Name, method, or URL" aria-label="Search saved requests" autocomplete="off">
-  <div id="searchResults"></div>
+  <h2 id="searchTitle">Command palette</h2>
+  <input id="searchInput" type="search" placeholder="Search requests, environments, or commands" aria-label="Search commands" role="combobox" aria-controls="searchResults" aria-expanded="false" autocomplete="off">
+  <p class="palette-hint"><kbd>@</kbd> environments <kbd>&gt;</kbd> commands <kbd>↑ ↓</kbd> navigate <kbd>↵</kbd> select</p>
+  <div id="searchResults" role="listbox" aria-label="Matches"></div>
   <button id="closeSearch">Close</button>
 </dialog>
 <dialog id="curlDialog" aria-label="cURL"><h3>cURL · Bash</h3><textarea aria-label="cURL command"></textarea><p role=alert></p><button id=cancel>Close</button> <button id=apply>Import</button></dialog>

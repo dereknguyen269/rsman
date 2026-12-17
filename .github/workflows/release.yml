@@ -18,7 +18,8 @@ jobs:
         with:
           node-version: 22
       - uses: dtolnay/rust-toolchain@stable
-      - run: node --test test.mjs
+      - run: npm ci
+      - run: npm test
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
@@ -45,6 +46,14 @@ jobs:
       - if: runner.os == 'Windows'
         working-directory: desktop
         run: cargo tauri build --bundles nsis
+      - if: runner.os == 'Linux'
+        run: npm pack
+      - if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: restman-cli
+          path: restman-*.tgz
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: restman-${{ matrix.os }}

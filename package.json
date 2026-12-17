@@ -1,0 +1,33 @@
+{
+  "name": "restman",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build:script": "node scripting/build.mjs",
+    "pretest": "npm run build:script",
+    "test": "node --test test.mjs cli.test.mjs scripting.test.mjs",
+    "prepack": "npm run build:script"
+  },
+  "devDependencies": {
+    "@jitl/quickjs-singlefile-browser-release-sync": "0.32.0",
+    "esbuild": "0.27.3",
+    "quickjs-emscripten-core": "0.32.0"
+  },
+  "version": "0.2.0",
+  "bin": {
+    "restman-run": "./cli/restman.mjs"
+  },
+  "files": [
+    "cli/restman.mjs",
+    "ui/chain.mjs",
+    "ui/checks.mjs",
+    "ui/request.mjs",
+    "ui/response.mjs",
+    "ui/workspace.mjs",
+    "ui/script-runtime.mjs",
+    "ui/script-licenses.txt"
+  ]
+}

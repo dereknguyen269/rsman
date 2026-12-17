@@ -4,9 +4,11 @@ RESTman is a desktop API client with a Rust backend and a Tauri window.
 
 ## Build on macOS
 
-Install the Xcode Command Line Tools and the stable Rust toolchain. From the repository root run:
+Install the Xcode Command Line Tools, Node.js 22+ and the stable Rust toolchain. From the repository root run:
 
 ```sh
+npm ci
+npm run build:script
 cargo install tauri-cli --version "^2" --locked
 cd desktop
 cargo tauri build --bundles app,dmg
@@ -36,6 +38,32 @@ Commit .pmlite/collections.json after reviewing it. This is one pretty-printed J
 
 The desktop UI invokes Rust directly. Requests use reqwest with TLS verification, a 60-second timeout and a 16 MiB request and response limit. Redirects require a separate request.
 
+## Tests and request chaining
+
+In the request’s **Tests** tab, add status, JSON field or timing assertions. Use a JSON pointer such as `/data/0/id`. Leave the pointer blank to inspect the root value. Enter an expected JSON literal or plain text. Use the response’s **Tests** tab to inspect results.
+
+Add a **Capture** with a JSON pointer or response header name. After passing checks and an accepted HTTP status (2xx or 3xx by default), the value is available as `{{name}}` in later requests. Captures override environment values for the current session and environment. They are never written to collection or environment files. Use **Clear captured variables** in the command palette to reset them.
+
+Optional JavaScript is disabled by default. Enable it in the request’s Tests tab for the current session. Scripts run synchronously and can access the response but have no host network or filesystem APIs. For example:
+
+```js
+test("Returns an order", () => response.status === 200 && Boolean(response.json?.order?.id))
+```
+
+Use **⌘K** for the command palette. Type `@` to filter environments or `>` to filter actions. **⌘⇧E** opens the environment filter directly. **⌘L**, **⌘T**, **⌘S**, and **⌘Enter** focus the URL, open a new request, save, and send. On Windows and Linux use Ctrl.
+
+## Collection runner and CI
+
+Run saved requests in collection order with Node.js 22 or later. No RESTman desktop process is required.
+
+```sh
+node cli/restman.mjs --workspace . --env Staging --collection 'API / Smoke' --junit report.xml
+```
+
+Or install the `restman-0.2.0.tgz` build artifact locally and call `restman-run` with the same options. In CI, `--env-file` accepts a flat JSON object of variable overrides, so secrets can be injected without committing `.pmlite/local.json`. Use `--allow-scripts` to run optional JavaScript tests. When running from source, build their runtime first with `npm ci` and `npm run build:script`.
+
+The runner continues through failures and writes a JUnit report when requested. Exit codes are 0 for passing checks, 1 for request or check failures, and 2 for setup or usage errors. By default, HTTP 4xx and 5xx fail a request. Add an explicit status assertion to test an expected error response. The report includes check and capture names without listing captured values.
+
 ## Verification and releases
 
-Run node --test test.mjs from the repository root and cargo test --manifest-path desktop/Cargo.toml. GitHub Actions builds the macOS DMG, Linux DEB and Windows installer. A version tag publishes the unsigned installers after all builds pass.
+Run `npm test` from the repository root and `cargo test --manifest-path desktop/Cargo.toml` after building the script runtime. GitHub Actions builds the macOS DMG, Linux DEB and Windows installer. A version tag publishes the unsigned installers after all builds pass.

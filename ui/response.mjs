@@ -68,6 +68,12 @@ export function responseView(tab) {
   send.disabled = !!busy
   for (const button of document.querySelectorAll('#responseTabs button')) {
     button.setAttribute('aria-pressed', button.dataset.view === responseTab)
+    if(button.dataset.view==='Tests'){
+      const total=tab.testResults?.length??0
+      const failed=tab.testResults?.filter(result=>result.state==='fail').length??0
+      button.textContent=total?'Tests ('+(failed?failed+' failed':total)+')':'Tests'
+      button.classList.toggle('test-failed',failed>0)
+    }
   }
   label.hidden = !busy && !!response
   label.textContent = busy ? 'Sending…' : 'Response'
@@ -85,6 +91,9 @@ export function responseView(tab) {
   output.replaceChildren()
   if (responseTab === 'Headers') output.textContent = [response.statusLine, ...response.headers].join('\n')
   else if (responseTab === 'Raw') output.textContent = response.body
+  else if (responseTab === 'Tests') output.textContent = tab.testResults?.length
+    ? tab.testResults.map(result=>result.state.toUpperCase()+'  '+result.name+(result.detail?'\n      '+result.detail:'')).join('\n')
+    : 'Add assertions or captures in the request’s Tests tab.'
   else if (responseTab === 'Timeline') output.textContent = 'Total request time  ' + response.elapsed + ' ms\nResponse body       ' + size
   else renderBody(output, response)
 }

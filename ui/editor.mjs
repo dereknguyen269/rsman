@@ -1,3 +1,6 @@
+import {captureNames,evaluate} from './checks.mjs'
+import {ChainVariables} from './chain.mjs'
+import {renderTests} from './test-editor.mjs'
 import {createEnvironmentEditor,variableToken} from './environment-editor.mjs'
 import {openMenu} from './menu.mjs'
 import {collectionOptions,containsItem,duplicateItem,moveItem,replaceItem} from './collections.mjs'
@@ -75,12 +78,13 @@ function render(){
   $('#method').dataset.method=r.method
   drawTree()
   $('#requestTabs').replaceChildren()
-  for(const t of ['Params','Headers','Auth','Body']){
+  for(const t of ['Params','Headers','Auth','Body','Tests']){
     const b=element($('#requestTabs'),'button',t)
     b.setAttribute('aria-pressed',t===tab)
     b.onclick=()=>{tab=t;render()}
   }
   main.replaceChildren()
+  if(tab==='Tests'){renderTests(main,r,scriptAccess);return}
   if(tab==='Auth'){
     const line=element(main,'section')
     select(element(line,'select'),'auth',['None','Bearer','Basic','API key'])
@@ -161,7 +165,11 @@ function ask(message,initial){
 let folders=[],envs={},recent=[],ready=false
 const env=$('#env'),tabs=[]
 let current
-function resolved(){return resolve(r,envs[env.value]??{})}
+const chains=new ChainVariables()
+let scriptEnabled=false
+const scriptAccess={enabled:()=>scriptEnabled,set:value=>{scriptEnabled=value}}
+function effectiveEnvironment(scope=env.value){return chains.values(scope,envs[scope])}
+function resolved(){return resolve(r,effectiveEnvironment())}
 function button(parent,label,fn){
  const b=element(parent,'button',label)
  b.onclick=async()=>{try{await fn()}catch(e){$('#error').textContent=(e.message??String(e))}}
@@ -441,6 +449,9 @@ env.onchange=()=>selectEnvironment(env.value)
 async function saveEnv(next,selected=env.value||Object.keys(next)[0]){
  if(!ready)throw Error('Workspace unavailable')
  await api('prefs',JSON.stringify(next,null,2)+'\n')
+ for(const name of Object.keys(envs)){
+   if(!Object.hasOwn(next,name)||JSON.stringify(next[name])!==JSON.stringify(envs[name]))chains.clear(name)
+ }
  envs=next
  choices(selected)
 }
@@ -457,7 +468,7 @@ function attachVariablePicker(trigger,field,label,json=false){
  trigger.setAttribute('aria-expanded','false')
  function show(){
    const range=[field.selectionStart??field.value.length,field.selectionEnd??field.value.length]
-   const values=envs[env.value]??{}
+   const values=effectiveEnvironment()
    const options=Object.keys(values).map(key=>({
      label:'{{'+key+'}}',
      run:()=>{
@@ -467,7 +478,7 @@ function attachVariablePicker(trigger,field,label,json=false){
        field.focus()
      }
    }))
-   const title=env.value?(options.length?env.value:'No variables in '+env.value):'No environment selected'
+   const title=env.value?(options.length?env.value:'No variables in '+env.value):options.length?'Captured variables':'No environment selected'
    options.push({label:'Add variable…',run:()=>manageEnvironments(true)})
    options.push({label:'Manage environments…',run:()=>manageEnvironments()})
    openMenu(trigger,options,{label:'Insert environment variable',title,onError:showError})
@@ -547,14 +558,23 @@ confirmImport.onclick=async()=>{
  finally{busy=false;controls.forEach(el=>el.disabled=false)}
 }
 handler('#send',async()=>{
- const t=current,copy=structuredClone(r),request=build(resolved())
+ const t=current
  if(t.busy)return
- t.busy=true;responseView(t)
+ const copy=structuredClone(r),scope=env.value
+ const environment=effectiveEnvironment(scope)
+ const saveCaptures=chains.begin(scope,captureNames(copy))
+ const request=build(resolve(copy,environment))
+ const runScripts=scriptEnabled
+ t.busy=true;t.testResults=[];responseView(t)
  const start=performance.now()
  try{
   const response=await invoke('send_request',{request})
   t.response=readResponse(response,Math.round(performance.now()-start))
   t.responseError=null
+  const scriptRunner=runScripts?async(source,data)=>(await import('./script-runtime.mjs')).runJavaScript(source,data):undefined
+  const {results,values}=await evaluate(copy,t.response,{runScript:scriptRunner})
+  t.testResults=results
+  saveCaptures(values)
   recent.unshift(copy);recent=recent.slice(0,50)
   $('#recent').replaceChildren()
   for(const item of recent)requestRow($('#recent'),{name:item.url,request:item},()=>openTab('History',item))
@@ -590,38 +610,98 @@ handler('#logRail',()=>showLibrary(true))
 for(const b of document.querySelectorAll('#responseTabs button')){
  b.onclick=()=>{current.responseTab=b.dataset.view;responseView(current)}
 }
-const searchDialog=$('#searchDialog'),searchInput=$('#searchInput')
-function searchRequests(){
- const results=$('#searchResults')
- results.replaceChildren()
- const terms=searchInput.value.toLowerCase().trim().split(/\s+/).filter(Boolean)
+const searchDialog=$('#searchDialog'),searchInput=$('#searchInput'),searchResults=$('#searchResults')
+const mac=/Mac|iPhone|iPad/.test(navigator.platform)
+const mod=mac?'⌘':'Ctrl+'
+if(!mac)for(const key of document.querySelectorAll('kbd[data-shortcut]'))key.textContent=mod+key.dataset.shortcut
+let paletteIndex=0
+function paletteCommands(){
+ const entries=[]
  function visit(items,path=[]){
    for(const item of items){
-     if(item.items){visit(item.items,[...path,item.name]);continue}
-     const text=[...path,item.name,item.request.method,item.request.url].join(' ').toLowerCase()
-     if(terms.every(term=>text.includes(term)))requestRow(results,item,()=>{searchDialog.close();openSaved(item)})
+     if(item.items)visit(item.items,[...path,item.name])
+     else entries.push({group:'Request',label:item.name,meta:[item.request.method,...path].join(' · '),
+       terms:item.request.url,run:()=>openSaved(item)})
    }
  }
  visit(folders)
- if(!results.children.length)element(results,'p','No matching saved requests.').className='empty'
+ entries.push(...['',...Object.keys(envs)].map(name=>({
+   group:'Environment',label:name||'No environment',meta:env.value===name?'Active':'Switch',
+   run:()=>{selectEnvironment(name);$('#status').textContent=name?'Environment switched to '+name:'Environment cleared'}
+ })))
+ const commands=[
+   ['New request',mod+'T',()=>$('#newRequest').click()],
+   ['Focus URL',mod+'L',()=>url.focus()],
+   ['Send request',mod+'↵',()=>$('#send').click()],
+   ['Save request',mod+'S',()=>saveFromKeyboard()],
+   ['Manage environments','',()=>manageEnvironments()],
+   ['Clear captured variables','',()=>{chains.clear(env.value);$('#status').textContent='Captured variables cleared'}]
+ ]
+ entries.push(...commands.map(([label,meta,run])=>({group:'Command',label,meta,run})))
+ return entries
 }
-handler('#search',()=>{searchInput.value='';searchRequests();searchDialog.showModal();searchInput.focus()})
+function selectPalette(index){
+ const options=[...searchResults.querySelectorAll('[role=option]')]
+ if(!options.length){searchInput.removeAttribute('aria-activedescendant');return}
+ paletteIndex=(index+options.length)%options.length
+ for(const [i,option] of options.entries())option.setAttribute('aria-selected',String(i===paletteIndex))
+ const active=options[paletteIndex]
+ searchInput.setAttribute('aria-activedescendant',active.id)
+ active.scrollIntoView({block:'nearest'})
+}
+function searchRequests(){
+ searchResults.replaceChildren()
+ let query=searchInput.value.toLowerCase().trim()
+ const group=query.startsWith('@')?'Environment':query.startsWith('>')?'Command':''
+ if(group)query=query.slice(1).trim()
+ const words=query.split(/\s+/).filter(Boolean)
+ const items=paletteCommands().filter(item=>(!group||group===item.group)&&
+   words.every(word=>[item.group,item.label,item.meta,item.terms].join(' ').toLowerCase().includes(word)))
+ for(const [i,item] of items.entries()){
+   const row=button(searchResults,'',()=>{
+     searchDialog.close()
+     requestAnimationFrame(()=>{try{item.run()}catch(error){showError(error)}})
+   })
+   row.className='palette-entry'
+   row.id='palette-option-'+i
+   row.tabIndex=-1
+   row.setAttribute('role','option')
+   element(row,'span',item.group).className='palette-group'
+   element(row,'span',item.label).className='palette-label'
+   element(row,'span',item.meta).className='palette-meta'
+ }
+ if(!items.length)element(searchResults,'p','No matches.').className='empty'
+ selectPalette(0)
+}
+function openPalette(filter=''){
+ searchInput.value=filter
+ searchDialog.showModal()
+ searchInput.setAttribute('aria-expanded','true')
+ searchRequests()
+ searchInput.focus()
+}
+handler('#search',()=>openPalette())
+searchDialog.onclose=()=>{searchInput.setAttribute('aria-expanded','false');searchInput.removeAttribute('aria-activedescendant')}
 searchInput.oninput=searchRequests
-searchInput.onkeydown=e=>{if(e.key==='Enter')$('#searchResults button')?.click()}
-$('#closeSearch').onclick=()=>searchDialog.close()
-const mac=/Mac|iPhone|iPad/.test(navigator.platform)
-if(!mac){
- for(const key of document.querySelectorAll('kbd[data-shortcut]'))key.textContent='Ctrl+'+key.dataset.shortcut
-}
-document.addEventListener('keydown',event=>{
- if(!(event.metaKey||event.ctrlKey)||document.querySelector('dialog[open]'))return
- if(event.key.toLowerCase()==='k'){
+searchInput.onkeydown=event=>{
+ if(event.isComposing)return
+ if(event.key==='ArrowDown'||event.key==='ArrowUp'){
    event.preventDefault()
-   $('#search').click()
+   selectPalette(paletteIndex+(event.key==='ArrowDown'?1:-1))
  }else if(event.key==='Enter'){
    event.preventDefault()
-   $('#send').click()
+   searchResults.querySelector('[aria-selected=true]')?.click()
  }
+}
+$('#closeSearch').onclick=()=>searchDialog.close()
+function saveFromKeyboard(){(current?.source?$('#update'):$('#save')).click()}
+document.addEventListener('keydown',event=>{
+ if(event.isComposing||event.altKey||!(event.metaKey||event.ctrlKey)||document.querySelector('dialog[open]'))return
+ const key=event.key.toLowerCase()
+ const action=key==='k'?()=>openPalette():key==='e'&&event.shiftKey?()=>openPalette('@'):
+   key==='enter'?()=>$('#send').click():key==='l'?()=>url.focus():
+   key==='t'?()=>$('#newRequest').click():key==='s'?saveFromKeyboard:null
+ if(action){event.preventDefault();action()}
 })
 const resize=$('#resize')
 function sidebarWidth(width){

@@ -6,3 +6,8 @@
 .pmlite/local.json
 .pmlite/*.tmp
 /desktop/target/
+
+/node_modules/
+/ui/script-runtime.mjs
+/ui/script-licenses.txt
+/restman-*.tgz
