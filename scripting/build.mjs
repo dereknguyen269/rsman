@@ -12,3 +12,20 @@ await build({
 const modules=['@jitl/quickjs-singlefile-browser-release-sync','quickjs-emscripten-core']
 const notices=await Promise.all(modules.map(async name=>name+'\n'+await readFile('node_modules/'+name+'/LICENSE','utf8')))
 await writeFile('ui/script-licenses.txt',notices.join('\n\n'))
+
+const editor = await build({
+  entryPoints:['scripting/editor.mjs'],
+  bundle:true,
+  platform:'browser',
+  format:'esm',
+  minify:true,
+  outfile:'ui/code-editor.mjs',
+  metafile:true
+})
+const editorModules = new Set(Object.keys(editor.metafile.inputs).flatMap(input=>{
+  const match = /^node_modules\/((?:@[^/]+\/)?[^/]+)\//.exec(input)
+  return match?[match[1]]:[]
+}))
+const editorNotices = await Promise.all([...editorModules].sort().map(async name=>
+  name+'\n'+await readFile('node_modules/'+name+'/LICENSE','utf8')))
+await writeFile('ui/editor-licenses.txt',editorNotices.join('\n\n'))

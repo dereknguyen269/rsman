@@ -1,4 +1,4 @@
-name: RESTman
+name: RESTMan
 on:
   push:
     branches: [main]
@@ -37,7 +37,7 @@ jobs:
           for image in target/release/bundle/dmg/*.dmg; do
             hdiutil verify "$image"
             hdiutil attach -readonly -nobrowse -mountpoint "$mount_dir" "$image"
-            codesign --verify --deep --strict --verbose=2 "$mount_dir/RESTman.app"
+            codesign --verify --deep --strict --verbose=2 "$mount_dir/RESTMan.app"
             hdiutil detach "$mount_dir"
           done
       - if: runner.os == 'Linux'

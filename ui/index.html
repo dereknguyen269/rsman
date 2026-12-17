@@ -3,15 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>RESTman</title>
+<title>RESTMan</title>
 <link rel="stylesheet" href="app.css">
 <script type="module" src="editor.mjs"></script>
 </head>
 <body>
 <header class="top-bar">
-  <strong>RESTman</strong><span class="workspace-name">/ Local workspace</span>
+  <div class="brand"><img src="brand.png" alt="" width="28" height="28"><strong>RESTMan</strong></div><span class="workspace-name">Local workspace</span>
   <button id="search" class="search-button">Command palette <kbd data-shortcut="K">⌘K</kbd></button>
-  <label class="environment">Env <select id="env" aria-label="Environment"><option value="">None</option></select></label>
+  <label class="environment"><span>Environment</span> <select id="env" aria-label="Environment"><option value="">None</option></select></label>
 </header>
 <div class="workspace">
   <nav class="rail" aria-label="Workspace">

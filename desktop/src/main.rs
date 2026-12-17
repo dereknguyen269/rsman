@@ -204,7 +204,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![workspace, send_request])
         .run(tauri::generate_context!())
-        .expect("Failed to run RESTman");
+        .expect("Failed to run RESTMan");
 }
 
 #[cfg(test)]

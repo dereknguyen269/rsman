@@ -145,7 +145,7 @@ $('#apply').onclick=async()=>{
 }
 const invoke=window.__TAURI__?.core.invoke
 function api(op,body=null,expectedRevision=null){
- if(!invoke)throw Error('Open RESTman from its desktop executable.')
+ if(!invoke)throw Error('Open RESTMan from its desktop executable.')
  return invoke('workspace',{op,body,expectedRevision})
 }
 $('#questionForm').onsubmit=event=>{event.preventDefault();$('#question').close('ok')}

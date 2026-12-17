@@ -112,4 +112,24 @@ export function renderTests(parent,request,scriptAccess) {
   code.placeholder='test("Has an item", response.json?.data?.length > 0)'
   code.value=request.testScript??''
   code.oninput=()=>{request.testScript=code.value}
+  let upgrading=false
+  async function upgrade(){
+    if(!advanced.open||!code.isConnected||upgrading)return
+    upgrading=true
+    try{
+      await import('./code-editor.mjs')
+      if(!code.isConnected)return
+      const editor=document.createElement('restman-script-editor')
+      editor.value=code.value
+      editor.onEdit=value=>{request.testScript=value}
+      const hadFocus=document.activeElement===code
+      code.replaceWith(editor)
+      if(hadFocus)editor.view.focus()
+    }catch{
+      // The plain textarea remains usable when the enhancement cannot load.
+      upgrading=false
+    }
+  }
+  advanced.addEventListener('toggle',upgrade)
+  if(advanced.open)upgrade()
 }

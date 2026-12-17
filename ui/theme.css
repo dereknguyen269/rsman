@@ -1,0 +1,40 @@
+:root {
+  color-scheme: dark;
+
+  --bg: #101522;
+  --editor-bg: #101522;
+  --panel: #131a29;
+  --chrome: #172031;
+  --surface: #1c2639;
+  --raised: #222d42;
+  --selected: #2c3b57;
+  --border: #2e3a52;
+  --border-strong: #4b5a79;
+  --text: #edf1fa;
+  --subtle: #bbc8df;
+  --muted: #a3b0ca;
+  --accent: #a0a8ff;
+  --accent-hover: #bac0ff;
+  --link: #b2baff;
+  --on-accent: #141a2b;
+  --selection: #364779;
+  --selection-muted: #1b2843;
+  --backdrop: #080d1bc7;
+
+  --green: #7ce6ac;
+  --amber: #ffd38a;
+  --red: #ffa2ad;
+  --cyan: #83d8f4;
+  --syntax-keyword: #c5adff;
+  --syntax-string: #9debc0;
+  --syntax-number: #ffd093;
+
+  --radius: 6px;
+  --radius-panel: 10px;
+  --sidebar: 240px;
+  --mono: "JetBrains Mono", ui-monospace, monospace;
+  font: 13px/1.5 Inter, system-ui, sans-serif;
+  color: var(--text);
+  background: var(--bg);
+  accent-color: var(--accent);
+}

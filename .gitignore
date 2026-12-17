@@ -11,3 +11,5 @@
 /ui/script-runtime.mjs
 /ui/script-licenses.txt
 /restman-*.tgz
+/ui/code-editor.mjs
+/ui/editor-licenses.txt

@@ -120,7 +120,7 @@ export function junit(runs) {
     return '  <testcase classname="'+xml(result.path.join(' / '))+'" name="'+xml(result.name)+'">'+detail+'</testcase>'
   })
   return ['<?xml version="1.0" encoding="UTF-8"?>',
-    '<testsuite name="RESTman" tests="'+results.length+'" failures="'+failed+'" skipped="'+skipped+'" time="'+total+'">',
+    '<testsuite name="RESTMan" tests="'+results.length+'" failures="'+failed+'" skipped="'+skipped+'" time="'+total+'">',
     ...cases,'</testsuite>',''].join('\n')
 }
 
@@ -181,5 +181,5 @@ function isMain() {
 
 if (isMain()) {
   try { process.exitCode = await run(process.argv.slice(2)) }
-  catch(error){console.error('RESTman: '+(error.message??String(error)));process.exitCode=2}
+  catch(error){console.error('RESTMan: '+(error.message??String(error)));process.exitCode=2}
 }
