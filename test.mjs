@@ -68,3 +68,22 @@ test('response layout preserves HTTP errors and measures UTF-8 bodies',()=>{
  assert.equal(parsed.bytes,Buffer.byteLength(parsed.body))
  assert.equal(parsed.elapsed,416)
 })
+
+import {collectionOptions,containsItem,replaceItem} from './ui/collections.mjs'
+test('renaming and deleting a nested collection preserves unrelated request references',()=>{
+ const a={name:'First',request:parse('curl https://example.org')}
+ const b={name:'Second',request:parse('curl https://example.org?q=x')}
+ const group={name:'Child',items:[a]}
+ const parent={name:'Parent',items:[group,b]}
+ const base=[parent]
+ const renamed={...group,name:'Renamed'}
+ const changed=replaceItem(base,group,renamed)
+ assert.equal(base[0].items[0].name,'Child')
+ assert.equal(changed[0].items[0],renamed)
+ assert.equal(changed[0].items[1],b)
+ assert.deepEqual(collectionOptions(changed).map(x=>x.label),['Parent','Parent / Renamed'])
+ assert.equal(containsItem(renamed,a),true)
+ assert.equal(containsItem(renamed,b),false)
+ assert.deepEqual(replaceItem(changed,renamed,null)[0].items,[b])
+ assert.equal(replaceItem(changed,group,null),changed)
+})

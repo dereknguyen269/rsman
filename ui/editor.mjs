@@ -1,3 +1,4 @@
+import {collectionOptions,containsItem,replaceItem} from './collections.mjs'
 import {readResponse,responseView} from './response.mjs'
 import {blank,parse,sync,query,build,curl} from './request.mjs'
 import {resolve,previewPostman} from "./workspace.mjs"
@@ -27,29 +28,37 @@ function field(parent,obj,key,label,change=()=>{},type='text'){
 function table(name){
   const list=r[name]
   function update(){if(name==='params'){url.value=r.url=query(r.url,list);paintUrl()}}
+  const tableRows=element(main,'div')
+  tableRows.className='table-rows'
   function row(item){
-    const line=element(main,'div')
+    const line=element(tableRows,'div')
     line.className='row'
     const check=element(line,'input')
     check.type='checkbox'
     check.setAttribute('aria-label','Enabled')
     check.checked=item.on
-    function edit(){
-      if(!list.includes(item)){list.push(item);empty()}
-      update()
-    }
+    const edit=update
     check.onchange=()=>{item.on=check.checked;edit()}
-    field(line,item,'key','Key',edit)
+    const key=field(line,item,'key','Key',edit)
     field(line,item,'value','Value',edit)
     const remove=element(line,'button','×')
     remove.setAttribute('aria-label','Remove row')
     remove.onclick=()=>{
-      if(list.includes(item))list.splice(list.indexOf(item),1)
-      update();render()
+      list.splice(list.indexOf(item),1)
+      line.remove();update()
+      $('#addRow').focus()
     }
+    return key
   }
-  function empty(){row({key:'',value:'',on:true})}
-  list.forEach(row);empty()
+  list.forEach(row)
+  const toolbar=element(main,'div')
+  toolbar.className='table-toolbar'
+  const add=button(toolbar,'＋ Add '+({params:'parameter',headers:'header',form:'field'})[name],()=>{
+    const item={key:'',value:'',on:true}
+    list.push(item)
+    row(item).focus()
+  })
+  add.id='addRow'
 }
 function render(){
   drawTabs()
@@ -123,6 +132,8 @@ function api(op,body=null){
  if(!invoke)throw Error('Open RESTman from its desktop executable.')
  return invoke('workspace',{op,body})
 }
+$('#questionForm').onsubmit=event=>{event.preventDefault();$('#question').close('ok')}
+$('#cancelQuestion').onclick=()=>$('#question').close('cancel')
 function ask(message,initial){
  const dialog=$('#question'), input=$('#answer')
  $('#questionText').textContent=message
@@ -196,34 +207,129 @@ function drawTree(){
  el.replaceChildren()
  if(!folders.length)element(el,'p','No saved requests yet.').className='empty'
 
+ function actions(parent,item){
+   const manage=button(parent,'⋯',()=>openCollectionDialog('manage',item))
+   manage.className='item-actions'
+   manage.setAttribute('aria-label','Manage '+item.name)
+   manage.title='Rename or delete '+item.name
+ }
  function draw(list,parent,path=[]){
   for(const item of list){
    if(item.items){
-    const d=element(parent,'details');d.dataset.path=JSON.stringify([...path,item.name]);d.open=expanded.get(d.dataset.path)??true
-    element(d,'summary',item.name)
+    const d=element(parent,'details')
+    d.dataset.path=JSON.stringify([...path,item.name])
+    d.open=expanded.get(d.dataset.path)??true
+    const summary=element(d,'summary')
+    element(summary,'span',item.name)
+    actions(summary,item)
     draw(item.items,d,[...path,item.name])
-   }else requestRow(parent,item,()=>openSaved(item))
+   }else{
+    const row=element(parent,'div')
+    row.className='saved-request'
+    requestRow(row,item,()=>openSaved(item))
+    actions(row,item)
+   }
   }
  }
  draw(folders,el)
 }
-async function destination(){
- const path=await ask('Folder path, e.g. Personal / Users','Personal')
- if(!path)return
- let items=folders
- for(const name of path.split('/').map(x=>x.trim()).filter(Boolean)){
-   let f=items.find(i=>i.items&&i.name===name)
-   if(!f){f={name,items:[]};items.push(f)}
-   items=f.items
- }
- return items
-}
+
 let queue=Promise.resolve()
-function persist(){
- if(!ready)throw Error('Restart RESTman and check the workspace files')
- const json=JSON.stringify(folders,null,2)+'\n'
- queue=queue.catch(()=>{}).then(()=>api('save',json))
- return queue.then(()=>{$('#status').textContent='Saved to .pmlite';drawTree();drawTabs()})
+function saveTree(plan){
+ const operation=queue.catch(()=>{}).then(async()=>{
+   if(!ready)throw Error('Wait for the workspace to load.')
+   const {next,commit}=plan(folders)
+   await api('save',JSON.stringify(next,null,2)+'\n')
+   folders=next
+   commit?.()
+   $('#status').textContent='Saved to .pmlite'
+   drawTree()
+   drawTabs()
+ })
+ queue=operation
+ return operation
+}
+function editItem(items,target,replacement){
+ const next=replaceItem(items,target,replacement)
+ if(next===items)throw Error('This item is no longer in the collection.')
+ return next
+}
+function addItem(items,parent,item){
+ return parent?editItem(items,parent,{...parent,items:[...parent.items,item]}):[...items,item]
+}
+function updateSource(original,replacement){
+ for(const t of tabs){
+   if(t.source===original){t.source=replacement;t.name=replacement.name}
+ }
+}
+
+const collectionDialog=$('#collectionDialog')
+const itemName=$('#itemName'),parentCollection=$('#parentCollection'),collectionError=$('#collectionError')
+let collectionAction,collectionBusy=false
+function openCollectionDialog(mode,item=null){
+ if(!ready)throw Error('Wait for the workspace to load.')
+ const isManage=mode==='manage',isRequest=mode==='save'
+ const kind=isRequest||item?.request?'request':'collection'
+ const options=collectionOptions(folders)
+ collectionAction={mode,item,kind,tab:current,options}
+ $('#collectionTitle').textContent=isManage?'Manage '+kind:isRequest?'Save request':'New collection'
+ $('#itemNameLabel').textContent=(kind==='request'?'Request':'Collection')+' name'
+ itemName.value=isManage?item.name:isRequest?current.name:''
+ $('#parentField').hidden=isManage
+ $('#deleteItem').hidden=!isManage
+ $('#commitCollection').textContent=isManage?'Rename':isRequest?'Save':'Create'
+ parentCollection.replaceChildren(new Option('Workspace root',''))
+ options.forEach(({label},index)=>parentCollection.add(new Option(label,String(index))))
+ collectionError.textContent=''
+ collectionDialog.showModal()
+ itemName.select()
+}
+function setCollectionBusy(busy){
+ collectionBusy=busy
+ for(const control of collectionDialog.querySelectorAll('input,select,button'))control.disabled=busy
+}
+async function submitCollection(change){
+ setCollectionBusy(true)
+ collectionError.textContent=''
+ try{
+   await saveTree(change)
+   collectionDialog.close()
+ }catch(error){collectionError.textContent=error.message??String(error)}
+ finally{setCollectionBusy(false)}
+}
+$('#cancelCollection').onclick=()=>collectionDialog.close()
+collectionDialog.oncancel=event=>{if(collectionBusy)event.preventDefault()}
+$('#collectionForm').onsubmit=event=>{
+ event.preventDefault()
+ if(collectionBusy)return
+ const name=itemName.value.trim()
+ if(!name){collectionError.textContent='Enter a name.';itemName.focus();return}
+ const {mode,item,tab:sourceTab,options}=collectionAction
+ const parent=options[parentCollection.value]?.item
+ if(mode==='manage'){
+   if(name===item.name){collectionDialog.close();return}
+   const renamed={...item,name}
+   return submitCollection(items=>({next:editItem(items,item,renamed),commit:()=>updateSource(item,renamed)}))
+ }
+ const created=mode==='save'?{name,request:structuredClone(sourceTab.r)}:{name,items:[]}
+ return submitCollection(items=>({
+   next:addItem(items,parent,created),
+   commit:mode==='save'?()=>{sourceTab.source=created;sourceTab.name=name}:null
+ }))
+}
+$('#deleteItem').onclick=async()=>{
+ if(collectionBusy)return
+ const {item,kind}=collectionAction
+ const detail=item.items?.length?' and everything inside it':''
+ if(!await ask('Delete '+kind+' “'+item.name+'”'+detail+'?'))return
+ await submitCollection(items=>({
+   next:editItem(items,item,null),
+   commit:()=>{
+     for(const tab of tabs){
+       if(tab.source&&containsItem(item,tab.source))tab.source=null
+     }
+   }
+ }))
 }
 function handler(id,fn){
  $(id).onclick=async()=>{
@@ -231,23 +337,17 @@ function handler(id,fn){
    try{await fn()}catch(e){$('#error').textContent=(e.message??String(e))}
  }
 }
-handler('#folder',async()=>{if(await destination())return persist()})
+handler('#folder',()=>openCollectionDialog('new'))
 function checkSecrets(){
  const values=[r.secret,...r.headers.filter(h=>/authorization|cookie|api.key/i.test(h.key)).map(h=>h.value)]
  return !values.some(s=>s&&!s.includes('{{'))||ask('This saves plaintext credentials to collections.json. Continue?')
 }
-handler('#save',async()=>{
- if(!await checkSecrets())return
- const name=await ask('Request name',current.name)
- if(!name)return
- const list=await destination()
- if(!list)return
- const item={name,request:structuredClone(r)}
- list.push(item);current.source=item;current.name=name
- await persist()
-})
+handler('#save',async()=>{if(await checkSecrets())openCollectionDialog('save')})
 handler('#update',async()=>{
- if(current.source&&await checkSecrets()){current.source.request=structuredClone(r);return persist()}
+ if(!current.source||!await checkSecrets())return
+ const original=current.source
+ const updated={...original,request:structuredClone(r)}
+ await saveTree(items=>({next:editItem(items,original,updated),commit:()=>updateSource(original,updated)}))
 })
 function choices(value){
  env.replaceChildren(new Option('No environment',''))
@@ -433,6 +533,25 @@ resize.onkeydown=event=>{
  if(!['ArrowLeft','ArrowRight'].includes(event.key))return
  event.preventDefault()
  sidebarWidth($('.sidebar').offsetWidth+(event.key==='ArrowLeft'?-10:10))
+}
+
+const paneResize=$('#paneResize'),panes=$('.panes')
+function setRequestShare(share){
+ const value=Math.max(30,Math.min(70,share))
+ panes.style.setProperty('--request-share',String(value/100))
+ paneResize.setAttribute('aria-valuenow',String(Math.round(value)))
+}
+paneResize.onpointerdown=event=>{
+ const bounds=panes.getBoundingClientRect()
+ paneResize.setPointerCapture(event.pointerId)
+ paneResize.onpointermove=move=>setRequestShare(100*(move.clientX-bounds.x)/bounds.width)
+}
+paneResize.onlostpointercapture=()=>{paneResize.onpointermove=null}
+paneResize.onkeydown=event=>{
+ const direction={'ArrowLeft':-5,'ArrowRight':5}[event.key]
+ if(!direction)return
+ event.preventDefault()
+ setRequestShare(Number(paneResize.getAttribute('aria-valuenow'))+direction)
 }
 
 openTab('Untitled')

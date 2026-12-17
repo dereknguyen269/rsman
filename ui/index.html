@@ -23,7 +23,7 @@
   <aside class="sidebar" aria-label="Request library">
     <div id="collectionView">
       <button id="newRequest" class="new-request">＋ New request</button>
-      <div class="sidebar-label"><span>Collections</span><button id="folder" title="New folder" aria-label="New folder">＋</button></div>
+      <div class="sidebar-label"><span>Collections</span><button id="folder" title="New collection" aria-label="New collection">＋</button></div>
       <div id="tree"><p class="empty">No saved requests yet.</p></div>
     </div>
     <div id="historyView" hidden>
@@ -54,6 +54,7 @@
         <p id="error" role="alert"></p>
         <main></main>
       </section>
+      <div id="paneResize" role="separator" aria-label="Request pane width" aria-orientation="vertical" tabindex="0" aria-valuemin="30" aria-valuemax="70" aria-valuenow="50" title="Drag to resize request and response"></div>
       <section class="response-pane" aria-label="Response">
         <div class="response-summary" aria-live="polite">
           <span id="responseLabel">Response</span>
@@ -89,11 +90,24 @@
 <button id=dismiss>Cancel</button> <button id=preview>Preview</button> <button class=active id=confirmImport disabled>Import</button>
 </dialog>
 <dialog id=question aria-labelledby=questionText>
-<form method=dialog>
-<p id=questionText></p>
+<form id="questionForm">
+<h2 id=questionText></h2>
 <input id=answer aria-labelledby=questionText>
-<section><button class=active value=ok type=submit>OK</button><button value=cancel type=submit>Cancel</button></section>
+<div class="dialog-actions"><button id="cancelQuestion" type="button">Cancel</button><button class="primary" type="submit">OK</button></div>
 </form>
+</dialog>
+<dialog id="collectionDialog" aria-labelledby="collectionTitle">
+  <form id="collectionForm">
+    <h2 id="collectionTitle"></h2>
+    <label class="dialog-field"><span id="itemNameLabel">Name</span><input id="itemName" required maxlength="160" autocomplete="off"></label>
+    <label class="dialog-field" id="parentField"><span>Parent collection</span><select id="parentCollection"></select></label>
+    <p id="collectionError" role="alert"></p>
+    <div class="dialog-actions">
+      <button id="deleteItem" type="button" class="danger" hidden>Delete…</button>
+      <button id="cancelCollection" type="button">Cancel</button>
+      <button id="commitCollection" class="primary" type="submit">Create</button>
+    </div>
+  </form>
 </dialog>
 </body>
 </html>
