@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {parse,build,curl,query,sync} from './ui/request.mjs'
+import {blank as blankRequest,parse,build,curl,query,sync} from './ui/request.mjs'
 for(const s of [
   "curl https://example.org",
   "curl 'https://example.org/?q=x&q=y' -H 'X: a' -H 'X: b' -b 'a=b' --compressed",
@@ -86,4 +86,42 @@ test('renaming and deleting a nested collection preserves unrelated request refe
  assert.equal(containsItem(renamed,b),false)
  assert.deepEqual(replaceItem(changed,renamed,null)[0].items,[b])
  assert.equal(replaceItem(changed,group,null),changed)
+})
+
+import {formatJson} from './ui/response.mjs'
+test('pretty JSON preserves numeric lexemes, escaped strings, and repeated keys',()=>{
+ const raw=String.raw`{"id":9007199254740993,"x":1e+21,"x":-0,"text":"say \"hi\"","nested":[{},[],1.000]}`
+ const formatted=formatJson(raw)
+ assert.match(formatted,/"id": 9007199254740993/)
+ assert.match(formatted,/"x": 1e\+21,\n  "x": -0/)
+ assert.match(formatted,/1\.000/)
+ assert.equal(formatJson('{"a":[],"b":{}}'),'{\n  "a": [],\n  "b": {}\n}')
+ assert.deepEqual(JSON.parse(formatted),JSON.parse(raw))
+ assert.throws(()=>formatJson('{"a":}'))
+})
+test('parameter edits keep the spelling, order and duplicates of untouched query segments',()=>{
+ const r=parse("curl 'https://example.org/?flag&value=a%20b&q=%7e&q=%7E#here'")
+ r.params[3].on=false
+ r.params.push({key:'new',value:'a b',on:true})
+ assert.equal(query(r.url,r.params),'https://example.org/?flag&value=a%20b&q=%7e&new=a+b#here')
+})
+test('parameter table variables are encoded, while the raw URL keeps literal substitution',()=>{
+ const raw='https://example.org/?q={{search}}'
+ const r=blankRequest()
+ sync(r,raw)
+ assert.equal(resolve(r,{search:'red & blue'}).url,'https://example.org/?q=red & blue')
+ r.queryFromParams=true
+ r.params.push({key:'{{key}}',value:'a + {{value}}',on:true})
+ const url=new URL(build(resolve(r,{search:'red & blue',key:'a=b',value:'#é + %'})).url)
+ assert.deepEqual([...url.searchParams],[['q','red & blue'],['a=b','a + #é + %']])
+})
+test('query API-key auth preserves unrelated query spelling',()=>{
+ const r=parse("curl 'https://example.org/?flag&value=a%20b&key=old&q=%7e#here'")
+ Object.assign(r,{auth:'API key',location:'Query',key:'key',secret:'test & ok'})
+ assert.equal(build(r).url,'https://example.org/?flag&value=a%20b&q=%7e&key=test+%26+ok#here')
+})
+test('cURL import distinguishes inline cookies from files',()=>{
+ assert.throws(()=>parse('curl -b cookies.txt https://example.org'),/cookie files are unsupported/)
+ assert.throws(()=>parse('curl --cookie=cookies.txt https://example.org'),/cookie files are unsupported/)
+ assert.deepEqual(build(parse("curl --cookie 'a=b; c=d' https://example.org")).headers,[['Cookie','a=b; c=d']])
 })

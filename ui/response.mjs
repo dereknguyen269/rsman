@@ -9,6 +9,27 @@ export function readResponse(raw, elapsed) {
   return {status, statusLine, headers, body, elapsed, bytes: encoder.encode(body).length}
 }
 
+export function formatJson(source) {
+  JSON.parse(source)
+  const tokens=source.match(/"(?:\\.|[^"\\])*"|[{}\[\],:]|[^\s{}\[\],:"]+/g)??[]
+  const output=[]
+  let depth=0, previous=''
+  const line=()=>output.push('\n','  '.repeat(depth))
+  for(const token of tokens){
+    if(token==='}'||token===']'){
+      depth--
+      if(previous!=='{'&&previous!=='[')line()
+      output.push(token)
+    }else{
+      if(previous==='{'||previous==='['||previous===',')line()
+      output.push(token===':'?': ':token)
+      if(token==='{'||token==='[')depth++
+    }
+    previous=token
+  }
+  return output.join('')
+}
+
 function renderBody(target, response) {
   const isJson = response.headers.some(line => /^content-type:.*(?:\/|\+)json\b/i.test(line))
   if (!isJson || response.body.length > 1_000_000) {
@@ -16,7 +37,7 @@ function renderBody(target, response) {
     return
   }
   let json
-  try { json = JSON.stringify(JSON.parse(response.body), null, 2) }
+  try { json = formatJson(response.body) }
   catch { target.textContent = response.body; return }
   const fragment = document.createDocumentFragment()
   const tokenPattern = /"(?:\\.|[^"\\])*"\s*:?|\b(?:true|false|null)\b|-?\d+(?:\.\d+)?(?:e[+-]?\d+)?/gi
@@ -63,6 +84,7 @@ export function responseView(tab) {
   meta.textContent = response.elapsed + ' ms · ' + size
   output.replaceChildren()
   if (responseTab === 'Headers') output.textContent = [response.statusLine, ...response.headers].join('\n')
+  else if (responseTab === 'Raw') output.textContent = response.body
   else if (responseTab === 'Timeline') output.textContent = 'Total request time  ' + response.elapsed + ' ms\nResponse body       ' + size
   else renderBody(output, response)
 }

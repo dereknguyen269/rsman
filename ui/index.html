@@ -24,6 +24,7 @@
     <div id="collectionView">
       <button id="newRequest" class="new-request">＋ New request</button>
       <div class="sidebar-label"><span>Collections</span><button id="folder" title="New collection" aria-label="New collection">＋</button></div>
+      <button id="reloadCollections" hidden>Reload collections</button>
       <div id="tree"><p class="empty">No saved requests yet.</p></div>
     </div>
     <div id="historyView" hidden>
@@ -63,6 +64,7 @@
         </div>
         <nav class="pane-tabs" id="responseTabs" aria-label="Response views">
           <button data-view="Body" aria-pressed="true">Body</button>
+          <button data-view="Raw" aria-pressed="false">Raw</button>
           <button data-view="Headers" aria-pressed="false">Headers</button>
           <button data-view="Timeline" aria-pressed="false">Timeline</button>
         </nav>

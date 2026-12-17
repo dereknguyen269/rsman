@@ -2,7 +2,8 @@
 
 use reqwest::{header::{HeaderMap, HeaderName, HeaderValue}, Client, Method, Url};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{
     fs,
     io::{self, Read, Write},
@@ -46,8 +47,32 @@ fn reject_link(path: &Path) -> Result<(), String> {
     }
 }
 
+fn read_workspace_file(path: &Path) -> Result<Option<String>, String> {
+    let file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(message(error)),
+    };
+    if !file.metadata().map_err(message)?.is_file() {
+        return Err("Expected a workspace file".into());
+    }
+    let mut data = String::new();
+    file.take((LIMIT + 1) as u64).read_to_string(&mut data).map_err(message)?;
+    if data.len() > LIMIT {
+        return Err("Workspace file exceeds 16 MiB".into());
+    }
+    Ok(Some(data))
+}
+
+fn revision(content: Option<&str>) -> String {
+    match content {
+        Some(data) => format!("{:x}", Sha256::digest(data.as_bytes())),
+        None => "missing".into(),
+    }
+}
+
 impl Workspace {
-    fn access(&self, op: &str, body: Option<&str>) -> Result<String, String> {
+    fn access(&self, op: &str, body: Option<&str>, expected_revision: Option<&str>) -> Result<String, String> {
         let (name, default, write) = match op {
             "load" => ("collections.json", "[]", false),
             "save" => ("collections.json", "[]", true),
@@ -60,18 +85,11 @@ impl Workspace {
         let path = self.root.join(name);
         reject_link(&path)?;
         if !write {
-            return match fs::File::open(path) {
-                Ok(file) => {
-                    if !file.metadata().map_err(message)?.is_file() {
-                        return Err("Expected a workspace file".into());
-                    }
-                    let mut data = String::new();
-                    file.take((LIMIT + 1) as u64).read_to_string(&mut data).map_err(message)?;
-                    if data.len() > LIMIT { return Err("Workspace file exceeds 16 MiB".into()); }
-                    Ok(data)
-                }
-                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(default.into()),
-                Err(error) => Err(message(error)),
+            let data = read_workspace_file(&path)?;
+            return if op == "load" {
+                Ok(json!({"revision": revision(data.as_deref()), "content": data.as_deref().unwrap_or(default)}).to_string())
+            } else {
+                Ok(data.unwrap_or_else(|| default.into()))
             };
         }
         let body = body.ok_or("Missing workspace data")?;
@@ -96,17 +114,40 @@ impl Workspace {
                 Err(error) => return Err(message(error)),
             }
         }
+        // Lock a stable sidecar because an atomic rename replaces the data file's inode.
+        let collection_lock = if op == "save" {
+            let lock_path = self.root.join("collections.lock.tmp");
+            reject_link(&lock_path)?;
+            let file = fs::OpenOptions::new().read(true).write(true).create(true)
+                .truncate(false).open(lock_path).map_err(message)?;
+            file.lock().map_err(message)?;
+            Some(file)
+        } else {
+            None
+        };
         let mut temp = NamedTempFile::new_in(&self.root).map_err(message)?;
         temp.write_all(body.as_bytes()).map_err(message)?;
         temp.as_file().sync_all().map_err(message)?;
+        if collection_lock.is_some() {
+            reject_link(&path)?;
+            let current = read_workspace_file(&path)?;
+            if Some(revision(current.as_deref()).as_str()) != expected_revision {
+                return Err("COLLECTION_CONFLICT".into());
+            }
+        }
         temp.persist(&path).map_err(message)?;
-        Ok("Saved".into())
+        Ok(if op == "save" { revision(Some(body)) } else { "Saved".into() })
     }
 }
 
 #[tauri::command]
-async fn workspace(state: State<'_, App>, op: String, body: Option<String>) -> Result<String, String> {
-    state.workspace.access(&op, body.as_deref())
+async fn workspace(
+    state: State<'_, App>,
+    op: String,
+    body: Option<String>,
+    expected_revision: Option<String>,
+) -> Result<String, String> {
+    state.workspace.access(&op, body.as_deref(), expected_revision.as_deref())
 }
 
 #[tauri::command]
@@ -170,28 +211,61 @@ fn main() {
 mod tests {
     use super::*;
 
+    fn snapshot(workspace: &Workspace) -> Value {
+        serde_json::from_str(&workspace.access("load", None, None).unwrap()).unwrap()
+    }
+
     #[test]
-    fn existing_workspace_can_be_read_and_updated() {
+    fn rejects_stale_saves_and_preserves_external_edits() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join(".pmlite");
         fs::create_dir(&root).unwrap();
-        fs::write(root.join("collections.json"), "[1]").unwrap();
-        let workspace = Workspace { root, lock: Mutex::new(()) };
-        assert_eq!(workspace.access("load", None).unwrap(), "[1]");
-        assert!(workspace.access("save", Some("{}")).is_err());
-        assert_eq!(workspace.access("load", None).unwrap(), "[1]");
-        workspace.access("save", Some("[2]")).unwrap();
-        assert_eq!(workspace.access("load", None).unwrap(), "[2]");
+        let file = root.join("collections.json");
+        fs::write(&file, "[1]").unwrap();
+        let workspace = Workspace { root: root.clone(), lock: Mutex::new(()) };
+        let other = Workspace { root, lock: Mutex::new(()) };
+        let loaded = snapshot(&workspace);
+        let expected = loaded["revision"].as_str();
+        assert_eq!(loaded["content"], "[1]");
+        assert!(workspace.access("save", Some("{}"), expected).is_err());
+        let next = other.access("save", Some("[2]"), expected).unwrap();
+        assert_eq!(snapshot(&workspace)["revision"], next.as_str());
+        assert_eq!(workspace.access("save", Some("[3]"), expected), Err("COLLECTION_CONFLICT".into()));
+        fs::write(&file, "[4]").unwrap();
+        assert_eq!(workspace.access("save", Some("[5]"), Some(&next)), Err("COLLECTION_CONFLICT".into()));
+        assert_eq!(fs::read_to_string(file).unwrap(), "[4]");
+    }
+
+    #[test]
+    fn only_one_concurrent_save_can_use_the_same_revision() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join(".pmlite");
+        let first = Workspace { root: root.clone(), lock: Mutex::new(()) };
+        let second = Workspace { root, lock: Mutex::new(()) };
+        let barrier = std::sync::Barrier::new(2);
+        let results = std::thread::scope(|scope| {
+            let a = scope.spawn(|| {
+                barrier.wait();
+                first.access("save", Some("[1]"), Some("missing"))
+            });
+            let b = scope.spawn(|| {
+                barrier.wait();
+                second.access("save", Some("[2]"), Some("missing"))
+            });
+            [a.join().unwrap(), b.join().unwrap()]
+        });
+        assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+        assert_eq!(results.into_iter().filter(|result| result.as_ref().err().is_some_and(|e| e == "COLLECTION_CONFLICT")).count(), 1);
     }
 
     #[test]
     fn environment_is_saved_separately_under_an_ignore_rule() {
         let dir = tempfile::tempdir().unwrap();
         let workspace = Workspace { root: dir.path().join(".pmlite"), lock: Mutex::new(()) };
-        assert_eq!(workspace.access("load", None).unwrap(), "[]");
-        workspace.access("prefs", Some(r#"{"Dev":{"key":"placeholder"}}"#)).unwrap();
+        assert_eq!(snapshot(&workspace)["content"], "[]");
+        workspace.access("prefs", Some(r#"{"Dev":{"key":"placeholder"}}"#), None).unwrap();
         assert!(fs::read_to_string(workspace.root.join(".gitignore")).unwrap().lines().any(|rule| rule == "local.json"));
-        assert_eq!(workspace.access("load", None).unwrap(), "[]");
-        assert!(workspace.access("local", None).unwrap().contains("placeholder"));
+        assert_eq!(snapshot(&workspace)["content"], "[]");
+        assert!(workspace.access("local", None, None).unwrap().contains("placeholder"));
     }
 }

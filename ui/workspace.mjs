@@ -8,7 +8,7 @@ export function resolve(r,env){
  for(const k of ['url','body','key','secret']){
    if(k==='body'&&!['JSON','Raw'].includes(x.type))continue
    if(['key','secret'].includes(k)&&x.auth==='None')continue
-   x[k]=sub(x[k])
+   x[k]=k==='url'&&x.queryFromParams?query(x.url,x.params,sub):sub(x[k])
  }
  for(const list of [x.headers,...(x.type==='Form'?[x.form]:[])])
    for(const item of list)if(item.on){item.key=sub(item.key);item.value=sub(item.value)}
@@ -49,7 +49,7 @@ export function postman(doc){
      return '/'+(value.includes('{{')?value:encodeURIComponent(value))
    }))
    sync(r,raw)
-   if(u.query?.length){r.params=pairs(u.query);r.url=query(raw,r.params)}
+   if(u.query?.length){r.params=pairs(u.query);r.url=query(raw,r.params);r.queryFromParams=true}
    r.headers=typeof p.header==='string'?p.header.split(/\r?\n/).filter(Boolean).map(s=>({key:s.split(':')[0],value:s.slice(s.indexOf(':')+1).trim(),on:true})):pairs(p.header)
    const b=p.body
    if(b&&!b.disabled){

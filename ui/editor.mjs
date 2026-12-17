@@ -27,7 +27,7 @@ function field(parent,obj,key,label,change=()=>{},type='text'){
 }
 function table(name){
   const list=r[name]
-  function update(){if(name==='params'){url.value=r.url=query(r.url,list);paintUrl()}}
+  function update(){if(name==='params'){r.queryFromParams=true;url.value=r.url=query(r.url,list);paintUrl()}}
   const tableRows=element(main,'div')
   tableRows.className='table-rows'
   function row(item){
@@ -128,9 +128,9 @@ $('#apply').onclick=async()=>{
   }catch(err){$('dialog p').textContent=err.message}
 }
 const invoke=window.__TAURI__?.core.invoke
-function api(op,body=null){
+function api(op,body=null,expectedRevision=null){
  if(!invoke)throw Error('Open RESTman from its desktop executable.')
- return invoke('workspace',{op,body})
+ return invoke('workspace',{op,body,expectedRevision})
 }
 $('#questionForm').onsubmit=event=>{event.preventDefault();$('#question').close('ok')}
 $('#cancelQuestion').onclick=()=>$('#question').close('cancel')
@@ -235,11 +235,45 @@ function drawTree(){
 }
 
 let queue=Promise.resolve()
+let collectionRevision
+async function loadCollections(){
+ const snapshot=JSON.parse(await api('load'))
+ const next=JSON.parse(snapshot.content)
+ if(!Array.isArray(next))throw Error('Expected a collection array in collections.json.')
+ folders=next
+ collectionRevision=snapshot.revision
+ $('#reloadCollections').hidden=true
+}
+async function writeCollections(next){
+ try{
+   collectionRevision=await api('save',JSON.stringify(next,null,2)+'\n',collectionRevision)
+ }catch(error){
+   if((error.message??error)==='COLLECTION_CONFLICT'){
+     $('#reloadCollections').hidden=false
+     const message='Collections changed on disk. Close any open dialog and click Reload collections before saving again.'
+     $('#status').textContent=message
+     throw Error(message)
+   }
+   throw error
+ }
+}
+handler('#reloadCollections',()=>{
+ const operation=queue.catch(()=>{}).then(async()=>{
+   await loadCollections()
+   for(const t of tabs)t.source=null
+   drawTree()
+   drawTabs()
+   $('#status').textContent='Collections reloaded. Open tabs can still be saved as new requests.'
+ })
+ queue=operation
+ return operation
+})
+
 function saveTree(plan){
  const operation=queue.catch(()=>{}).then(async()=>{
    if(!ready)throw Error('Wait for the workspace to load.')
    const {next,commit}=plan(folders)
-   await api('save',JSON.stringify(next,null,2)+'\n')
+   await writeCollections(next)
    folders=next
    commit?.()
    $('#status').textContent='Saved to .pmlite'
@@ -423,7 +457,7 @@ confirmImport.onclick=async()=>{
    if(environment)await saveEnv({...envs,[environment]:variables})
    if(folder){
      const next=[...folders,folder]
-     try{await api('save',JSON.stringify(next,null,2)+'\n')}
+     try{await writeCollections(next)}
      catch(e){
        if(environment){
          try{await saveEnv(previous);env.value=selected}
@@ -556,7 +590,7 @@ paneResize.onkeydown=event=>{
 
 openTab('Untitled')
 try{
- folders=JSON.parse(await api('load'))
+ await loadCollections()
  const prefs=JSON.parse(await api('local'))
  envs=Array.isArray(prefs)?{}:prefs
  choices('');drawTree();ready=true

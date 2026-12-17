@@ -1,14 +1,56 @@
 export const rows = s => Array.from(new URLSearchParams(s), ([key,value])=>({key,value,on:true}))
 export const enabled = list => list.filter(r=>r.on && r.key)
-export const encode = list => new URLSearchParams(enabled(list).map(r=>[r.key,r.value])).toString().replace(/%7B%7B([A-Za-z0-9_.-]+)%7D%7D/gi,'{{$1}}')
+export const encode = list => new URLSearchParams(enabled(list).map(r=>[r.key,r.value])).toString()
+
+function urlParts(url){
+  const hashIndex=url.indexOf('#')
+  const beforeHash=hashIndex<0?url:url.slice(0,hashIndex)
+  const searchIndex=beforeHash.indexOf('?')
+  return {
+    base:searchIndex<0?beforeHash:beforeHash.slice(0,searchIndex),
+    search:searchIndex<0?'':beforeHash.slice(searchIndex+1),
+    hash:hashIndex<0?'':url.slice(hashIndex)
+  }
+}
+
+function queryRows(url){
+  return urlParts(url).search.split('&').filter(Boolean).map(segment=>({
+    ...rows('?'+segment)[0], segment
+  }))
+}
+
 export function sync(r,url){
   r.url=url
-  r.params=[...rows(url.split('#')[0].replace(/^[^?]*(?:\?|$)/,'')),...r.params.filter(p=>!p.on)]
+  r.queryFromParams=false
+  r.params=[...queryRows(url),...r.params.filter(p=>!p.on)]
 }
-export function query(url,params){
-  const [base,...hash]=url.split('#'), s=encode(params)
-  return base.split('?')[0]+(s?'?'+s:'')+(hash.length?'#'+hash.join('#'):'')
+
+function encodePart(part){
+  return new URLSearchParams([['',part]]).toString().slice(1)
 }
+
+function queryPart(part, resolveVariable){
+  return part.split(/({{\s*[^{}]+?\s*}})/g).map((piece,index)=>index%2
+    ? resolveVariable?encodePart(resolveVariable(piece)):piece
+    : encodePart(piece)).join('')
+}
+
+export function query(url,params,resolveVariable){
+  const {base,hash}=urlParts(url)
+  const search=params.filter(p=>p.on&&(p.key||p.segment)).flatMap(row=>{
+    if(row.segment){
+      const original=rows('?'+row.segment)[0]
+      if(original.key===row.key&&original.value===row.value){
+        return [resolveVariable?row.segment.replace(/{{\s*[^{}]+?\s*}}/g,value=>encodePart(resolveVariable(value))):row.segment]
+      }
+    }
+    if(!row.key)return []
+    return [queryPart(row.key,resolveVariable)+'='+queryPart(row.value,resolveVariable)]
+  }).join('&')
+  const resolve=resolveVariable??(value=>value)
+  return resolve(base)+(search?'?'+search:'')+resolve(hash)
+}
+
 export function blank(){
   return {method:'GET',url:'',headers:[],params:[],type:'None',body:'',form:[],auth:'None',key:'',secret:'',location:'Header'}
 }
@@ -48,7 +90,10 @@ export function parse(s){
     const take=()=>{if(!a.length)throw Error('Missing value for '+f);return a.shift()}
     if(['-X','--request'].includes(f))method=take()
     else if(['-H','--header','-b','--cookie'].includes(f)){
-      const h=(['-b','--cookie'].includes(f)?'Cookie: ':'')+take(),i=h.indexOf(':')
+      const isCookie=['-b','--cookie'].includes(f)
+      const value=take()
+      if(isCookie&&!value.includes('='))throw Error('cURL cookie files are unsupported. Supply an inline name=value cookie.')
+      const h=(isCookie?'Cookie: ':'')+value,i=h.indexOf(':')
       if(i<1)throw Error('Expected Name: value')
       r.headers.push({key:h.slice(0,i),value:h.slice(i+1).trimStart(),on:true})
     }else if(['-u','--user'].includes(f)){
@@ -99,9 +144,11 @@ export function build(r){
     if(!r.key)throw Error('Missing API key name')
     if(r.location==='Header')add(r.key,r.secret)
     else {
-      const u=new URL(url)
-      u.searchParams.set(r.key,r.secret)
-      url=u.href
+      const params=queryRows(url).filter(item=>item.key!==r.key)
+      const parts=urlParts(url)
+      const existing=params.map(item=>item.segment)
+      existing.push(encodePart(r.key)+'='+encodePart(r.secret))
+      url=new URL(parts.base+'?'+existing.join('&')+parts.hash).href
     }
   }
   const body=r.type==='None'?null:r.type==='Form'?encode(r.form):r.body
