@@ -48,7 +48,7 @@
       <section class="request-pane" aria-label="Request">
         <div class="url-bar">
           <select id="method" aria-label="Method"></select>
-          <div class="url-field"><div id="urlPreview" aria-hidden="true"></div><input id="url" aria-label="URL" placeholder="https://api.example.com" spellcheck="false" autocomplete="off"></div>
+          <div class="url-field"><div id="urlPreview" aria-hidden="true"></div><input id="url" aria-label="URL" placeholder="https://api.example.com" spellcheck="false" autocomplete="off"><button id="urlVariables" class="field-variable" type="button" aria-label="Insert URL variable" title="Insert URL variable">{ }</button></div>
           <button id="send" class="primary">Send <kbd data-shortcut="↵">⌘↵</kbd></button>
         </div>
         <nav id="requestTabs" class="pane-tabs" aria-label="Request options"></nav>
@@ -81,7 +81,31 @@
   <button id="closeSearch">Close</button>
 </dialog>
 <dialog id="curlDialog" aria-label="cURL"><h3>cURL · Bash</h3><textarea aria-label="cURL command"></textarea><p role=alert></p><button id=cancel>Close</button> <button id=apply>Import</button></dialog>
-<dialog id=settings><h3>Environments</h3><p>JSON object of named environments. Values are saved in plaintext in .pmlite/local.json. Keep it out of Git.</p><textarea aria-label="Environment JSON"></textarea><p id=problem></p><button id=back>Cancel</button> <button id=commit>Save environments</button></dialog>
+<dialog id="settings" aria-labelledby="environmentTitle">
+  <h2 id="environmentTitle">Environments</h2>
+  <div class="env-manager">
+    <aside class="env-list" aria-label="Environment list">
+      <div id="environmentList"></div>
+      <button id="newEnvironment" type="button">＋ Environment</button>
+    </aside>
+    <section aria-label="Environment variables">
+      <p id="environmentEmpty" class="empty">Create an environment to add variables.</p>
+      <div id="environmentFields" hidden>
+        <label class="dialog-field"><span>Environment name</span><input id="environmentName" autocomplete="off"></label>
+        <div class="env-variable-header"><strong>Variables</strong><button id="revealVariables" type="button" aria-pressed="false">Show values</button></div>
+        <div id="environmentRows" aria-label="Variables"></div>
+        <button id="newVariable" type="button">＋ Variable</button>
+        <div class="env-actions">
+          <button id="duplicateEnvironment" type="button">Duplicate</button>
+          <button id="deleteEnvironment" class="danger" type="button">Delete…</button>
+        </div>
+      </div>
+    </section>
+  </div>
+  <p class="env-note">Use <code>{{name}}</code> in requests. Values are stored locally in plaintext.</p>
+  <p id="problem" role="alert"></p>
+  <div class="dialog-actions"><button id="back" type="button">Cancel</button><button id="commit" class="primary" type="button">Save environments</button></div>
+</dialog>
 <dialog id=importer aria-labelledby=importTitle>
 <h2 id=importTitle>Import from Postman</h2>
 <p>Choose a Collection v2.1 or Environment export, or paste its JSON below.</p>
@@ -101,15 +125,15 @@
 <dialog id="collectionDialog" aria-labelledby="collectionTitle">
   <form id="collectionForm">
     <h2 id="collectionTitle"></h2>
-    <label class="dialog-field"><span id="itemNameLabel">Name</span><input id="itemName" required maxlength="160" autocomplete="off"></label>
+    <label class="dialog-field" id="itemNameField"><span id="itemNameLabel">Name</span><input id="itemName" required maxlength="160" autocomplete="off"></label>
     <label class="dialog-field" id="parentField"><span>Parent collection</span><select id="parentCollection"></select></label>
     <p id="collectionError" role="alert"></p>
     <div class="dialog-actions">
-      <button id="deleteItem" type="button" class="danger" hidden>Delete…</button>
       <button id="cancelCollection" type="button">Cancel</button>
       <button id="commitCollection" class="primary" type="submit">Create</button>
     </div>
   </form>
 </dialog>
+<div id="popupMenu" role="menu" hidden></div>
 </body>
 </html>

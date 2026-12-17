@@ -125,3 +125,43 @@ test('cURL import distinguishes inline cookies from files',()=>{
  assert.throws(()=>parse('curl --cookie=cookies.txt https://example.org'),/cookie files are unsupported/)
  assert.deepEqual(build(parse("curl --cookie 'a=b; c=d' https://example.org")).headers,[['Cookie','a=b; c=d']])
 })
+
+import {duplicateItem,moveItem} from './ui/collections.mjs'
+import {toEnvironmentMap,variableToken} from './ui/environment-editor.mjs'
+test('moving items keeps request identity and prevents collection cycles',()=>{
+ const request={name:'API',request:blankRequest()}
+ const nested={name:'Nested',items:[request]}
+ const parent={name:'Parent',items:[nested]}
+ const root=[parent]
+ assert.throws(()=>moveItem(root,parent,nested),/outside/)
+ assert.throws(()=>moveItem(root,parent,parent),/outside/)
+ assert.equal(moveItem(root,request,nested),root)
+ const moved=moveItem(root,request,parent)
+ assert.equal(moved[0].items[1],request)
+ assert.deepEqual(moved[0].items[0].items,[])
+ assert.deepEqual(root[0].items[0].items,[request])
+ const restored=moveItem(moved,request,null)
+ assert.equal(restored[1],request)
+})
+test('duplicating a collection deep copies requests and avoids name collisions',()=>{
+ const item={name:'Demo',items:[{name:'Request',request:blankRequest()}]}
+ const parent={name:'Parent',items:[item,{name:'Demo copy',items:[]}]}
+ const next=duplicateItem([parent],item)
+ assert.equal(next[0].items[0],item)
+ assert.equal(next[0].items[1].name,'Demo copy 2')
+ assert.notEqual(next[0].items[1].items[0].request,item.items[0].request)
+})
+test('environment editing preserves values and rejects duplicates',()=>{
+ const draft=[{name:' Stage ',rows:[{key:' port ',value:3200},{key:'empty',value:''},{key:'__proto__',value:'literal'}]}]
+ const saved=toEnvironmentMap(draft)
+ assert.equal(saved.Stage.port,3200)
+ assert.equal(saved.Stage.empty,'')
+ assert.equal(saved.Stage.__proto__,'literal')
+ assert.throws(()=>toEnvironmentMap([...draft,{name:'Stage',rows:[]}]),/unique/)
+ assert.throws(()=>toEnvironmentMap([{name:'Stage',rows:[...draft[0].rows,{key:'port',value:'other'}]}]),/Duplicate variable/)
+})
+test('variable picker inserts a template and handles quoted JSON strings',()=>{
+ assert.equal(variableToken('baseUrl','/users',0),'{{baseUrl}}')
+ assert.equal(variableToken('token','{"token":}',9,true),'"{{token}}"')
+ assert.equal(variableToken('token','{"token":""}',10,true),'{{token}}')
+})

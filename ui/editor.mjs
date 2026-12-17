@@ -1,4 +1,6 @@
-import {collectionOptions,containsItem,replaceItem} from './collections.mjs'
+import {createEnvironmentEditor,variableToken} from './environment-editor.mjs'
+import {openMenu} from './menu.mjs'
+import {collectionOptions,containsItem,duplicateItem,moveItem,replaceItem} from './collections.mjs'
 import {readResponse,responseView} from './response.mjs'
 import {blank,parse,sync,query,build,curl} from './request.mjs'
 import {resolve,previewPostman} from "./workspace.mjs"
@@ -17,12 +19,17 @@ function select(e,field,options){
   e.onchange=()=>{r[field]=e.value;render()}
 }
 function field(parent,obj,key,label,change=()=>{},type='text'){
-  const e=element(parent,'input')
+  const wrapper=element(parent,'div')
+  wrapper.className='field-with-variable'
+  const e=element(wrapper,'input')
   e.type=type
   e.placeholder=label
   e.setAttribute('aria-label',label)
   e.value=obj[key]
   e.oninput=()=>{obj[key]=e.value;change()}
+  const picker=element(wrapper,'button','{ }')
+  picker.className='field-variable'
+  attachVariablePicker(picker,e,label)
   return e
 }
 function table(name){
@@ -85,7 +92,12 @@ function render(){
     select(element(element(main,'section'),'select'),'type',['None','JSON','Form','Raw'])
     if(r.type==='Form'){element(main,'small','application/x-www-form-urlencoded');table('form')}
     else if(r.type!=='None'){
+      const tools=element(main,'div')
+      tools.className='body-tools'
+      const picker=element(tools,'button','{ } Insert variable')
       const e=element(main,'textarea')
+      e.setAttribute('aria-label','Request body')
+      attachVariablePicker(picker,e,'request body',r.type==='JSON')
       e.value=r.body
       e.oninput=()=>r.body=e.value
     }
@@ -208,10 +220,33 @@ function drawTree(){
  if(!folders.length)element(el,'p','No saved requests yet.').className='empty'
 
  function actions(parent,item){
-   const manage=button(parent,'⋯',()=>openCollectionDialog('manage',item))
+   const manage=element(parent,'button','⋯')
    manage.className='item-actions'
-   manage.setAttribute('aria-label','Manage '+item.name)
-   manage.title='Rename or delete '+item.name
+   manage.setAttribute('aria-label','Actions for '+item.name)
+   manage.setAttribute('aria-haspopup','menu')
+   manage.setAttribute('aria-expanded','false')
+   const show=(origin,point)=>{
+     const options=[
+       {label:'Rename…',run:()=>openCollectionDialog('rename',item)},
+       {label:'Move…',run:()=>openCollectionDialog('move',item)},
+       {label:'Duplicate',run:()=>saveTree(items=>({next:duplicateItem(items,item)}))}
+     ]
+     if(item.items)options.push({label:'New subcollection…',run:()=>openCollectionDialog('new',item)})
+     options.push({label:'Delete…',danger:true,run:()=>deleteSavedItem(item)})
+     openMenu(origin,options,{point,label:'Actions for '+item.name,onError:showError})
+   }
+   manage.onclick=event=>{event.preventDefault();event.stopPropagation();show(manage)}
+   parent.oncontextmenu=event=>{
+     event.preventDefault()
+     event.stopPropagation()
+     show(manage,event.clientX||event.clientY?{x:event.clientX,y:event.clientY}:undefined)
+   }
+   parent.onkeydown=event=>{
+     if(event.key==='ContextMenu'||(event.shiftKey&&event.key==='F10')){
+       event.preventDefault()
+       show(manage)
+     }
+   }
  }
  function draw(list,parent,path=[]){
   for(const item of list){
@@ -302,21 +337,27 @@ const itemName=$('#itemName'),parentCollection=$('#parentCollection'),collection
 let collectionAction,collectionBusy=false
 function openCollectionDialog(mode,item=null){
  if(!ready)throw Error('Wait for the workspace to load.')
- const isManage=mode==='manage',isRequest=mode==='save'
+ const isRename=mode==='rename',isMove=mode==='move',isRequest=mode==='save'
  const kind=isRequest||item?.request?'request':'collection'
- const options=collectionOptions(folders)
- collectionAction={mode,item,kind,tab:current,options}
- $('#collectionTitle').textContent=isManage?'Manage '+kind:isRequest?'Save request':'New collection'
+ const options=collectionOptions(folders).filter(({item:destination})=>
+   !isMove||!containsItem(item,destination))
+ collectionAction={mode,item,tab:current,options}
+ $('#collectionTitle').textContent=isRename?'Rename '+kind:isMove?'Move '+item.name:isRequest?'Save request':'New collection'
+ $('#itemNameField').hidden=isMove
+ itemName.required=!isMove
  $('#itemNameLabel').textContent=(kind==='request'?'Request':'Collection')+' name'
- itemName.value=isManage?item.name:isRequest?current.name:''
- $('#parentField').hidden=isManage
- $('#deleteItem').hidden=!isManage
- $('#commitCollection').textContent=isManage?'Rename':isRequest?'Save':'Create'
+ itemName.value=isRename?item.name:isRequest?current.name:''
+ $('#parentField').hidden=isRename
+ $('#commitCollection').textContent=isRename?'Rename':isMove?'Move':isRequest?'Save':'Create'
  parentCollection.replaceChildren(new Option('Workspace root',''))
  options.forEach(({label},index)=>parentCollection.add(new Option(label,String(index))))
+ if(mode==='new'&&item){
+   const index=options.findIndex(option=>option.item===item)
+   if(index>=0)parentCollection.value=String(index)
+ }
  collectionError.textContent=''
  collectionDialog.showModal()
- itemName.select()
+ if(isMove)parentCollection.focus();else{itemName.focus();itemName.select()}
 }
 function setCollectionBusy(busy){
  collectionBusy=busy
@@ -336,11 +377,12 @@ collectionDialog.oncancel=event=>{if(collectionBusy)event.preventDefault()}
 $('#collectionForm').onsubmit=event=>{
  event.preventDefault()
  if(collectionBusy)return
- const name=itemName.value.trim()
- if(!name){collectionError.textContent='Enter a name.';itemName.focus();return}
  const {mode,item,tab:sourceTab,options}=collectionAction
  const parent=options[parentCollection.value]?.item
- if(mode==='manage'){
+ if(mode==='move')return submitCollection(items=>({next:moveItem(items,item,parent)}))
+ const name=itemName.value.trim()
+ if(!name){collectionError.textContent='Enter a name.';itemName.focus();return}
+ if(mode==='rename'){
    if(name===item.name){collectionDialog.close();return}
    const renamed={...item,name}
    return submitCollection(items=>({next:editItem(items,item,renamed),commit:()=>updateSource(item,renamed)}))
@@ -351,12 +393,11 @@ $('#collectionForm').onsubmit=event=>{
    commit:mode==='save'?()=>{sourceTab.source=created;sourceTab.name=name}:null
  }))
 }
-$('#deleteItem').onclick=async()=>{
- if(collectionBusy)return
- const {item,kind}=collectionAction
+async function deleteSavedItem(item){
+ const kind=item.items?'collection':'request'
  const detail=item.items?.length?' and everything inside it':''
  if(!await ask('Delete '+kind+' “'+item.name+'”'+detail+'?'))return
- await submitCollection(items=>({
+ await saveTree(items=>({
    next:editItem(items,item,null),
    commit:()=>{
      for(const tab of tabs){
@@ -364,6 +405,9 @@ $('#deleteItem').onclick=async()=>{
      }
    }
  }))
+}
+function showError(error){
+ $('#error').textContent=error.message??String(error)
 }
 function handler(id,fn){
  $(id).onclick=async()=>{
@@ -386,27 +430,55 @@ handler('#update',async()=>{
 function choices(value){
  env.replaceChildren(new Option('No environment',''))
  for(const name of Object.keys(envs))env.add(new Option(name,name))
- env.value=Object.hasOwn(envs,value)?value:''
+ selectEnvironment(value)
 }
-handler('#manage',()=>{
- $('#settings textarea').value=JSON.stringify(Object.keys(envs).length?envs:{Development:{baseUrl:'http://localhost:3000',token:''}},null,2)
- $('#problem').textContent=''
- $('#settings').showModal()
-})
-handler('#back',()=>$('#settings').close())
-async function saveEnv(next){
+function selectEnvironment(value){
+ env.value=Object.hasOwn(envs,value)?value:''
+ try{localStorage.setItem('restman.environment',env.value)}catch{}
+}
+env.onchange=()=>selectEnvironment(env.value)
+
+async function saveEnv(next,selected=env.value||Object.keys(next)[0]){
  if(!ready)throw Error('Workspace unavailable')
  await api('prefs',JSON.stringify(next,null,2)+'\n')
- envs=next;choices(env.value||Object.keys(next)[0])
+ envs=next
+ choices(selected)
 }
-handler('#commit',async()=>{
- try{
-  const next=JSON.parse($('#settings textarea').value)
-  const obj=v=>v&&typeof v==='object'&&!Array.isArray(v)
-  if(!obj(next)||Object.entries(next).some(([k,v])=>!k||!obj(v)))throw Error('Use named objects')
-  await saveEnv(next);$('#settings').close()
- }catch(e){$('#problem').textContent=(e.message??String(e))}
-})
+const openEnvironmentEditor=createEnvironmentEditor({save:saveEnv,ask})
+function manageEnvironments(addVariable=false){
+ if(!ready)throw Error('Wait for the workspace to load before editing environments.')
+ openEnvironmentEditor(envs,env.value,addVariable)
+}
+handler('#manage',()=>manageEnvironments())
+
+function attachVariablePicker(trigger,field,label,json=false){
+ trigger.setAttribute('aria-label','Insert variable in '+label)
+ trigger.setAttribute('aria-haspopup','menu')
+ trigger.setAttribute('aria-expanded','false')
+ function show(){
+   const range=[field.selectionStart??field.value.length,field.selectionEnd??field.value.length]
+   const values=envs[env.value]??{}
+   const options=Object.keys(values).map(key=>({
+     label:'{{'+key+'}}',
+     run:()=>{
+       if(!field.isConnected)return
+       field.setRangeText(variableToken(key,field.value,range[0],json),...range,'end')
+       field.dispatchEvent(new Event('input',{bubbles:true}))
+       field.focus()
+     }
+   }))
+   const title=env.value?(options.length?env.value:'No variables in '+env.value):'No environment selected'
+   options.push({label:'Add variable…',run:()=>manageEnvironments(true)})
+   options.push({label:'Manage environments…',run:()=>manageEnvironments()})
+   openMenu(trigger,options,{label:'Insert environment variable',title,onError:showError})
+ }
+ trigger.onclick=show
+ field.addEventListener('keydown',event=>{
+   if(event.ctrlKey&&event.code==='Space'){event.preventDefault();show()}
+ })
+}
+attachVariablePicker($('#urlVariables'),url,'URL')
+
 const importer=$('#importer'),summary=$('#summary'),confirmImport=$('#confirmImport')
 let pending,busy=false,revision=0
 function invalidate(){
@@ -460,7 +532,7 @@ confirmImport.onclick=async()=>{
      try{await writeCollections(next)}
      catch(e){
        if(environment){
-         try{await saveEnv(previous);env.value=selected}
+         try{await saveEnv(previous,selected)}
          catch{throw Error('Collection save failed. Check local.json for remaining imported variables.')}
        }
        throw e
@@ -468,7 +540,7 @@ confirmImport.onclick=async()=>{
      folders=next
      drawTree()
    }
-   if(environment)env.value=environment
+   if(environment)selectEnvironment(environment)
    importer.close()
    $('#status').textContent='Imported '+(folder?.name??environment)
  }catch(e){summary.textContent='Import failed. '+(e.message??String(e))}
@@ -593,5 +665,7 @@ try{
  await loadCollections()
  const prefs=JSON.parse(await api('local'))
  envs=Array.isArray(prefs)?{}:prefs
- choices('');drawTree();ready=true
+ let selected=''
+ try{selected=localStorage.getItem('restman.environment')??''}catch{}
+ choices(selected);drawTree();ready=true
 }catch(e){$('#error').textContent='Cannot open workspace. '+(e.message??String(e))}

@@ -27,3 +27,68 @@ export function collectionOptions(items, path = []) {
 export function containsItem(item, target) {
   return item === target || !!item.items?.some(child => containsItem(child, target))
 }
+
+function siblingsOf(items, target) {
+  if (items.includes(target)) return items
+  for (const item of items) {
+    if (!item.items) continue
+    const siblings = siblingsOf(item.items, target)
+    if (siblings) return siblings
+  }
+  return null
+}
+
+export function nextCopyName(name, names) {
+  const used = new Set(names)
+  const base = name + ' copy'
+  let label = base
+  for (let i = 2; used.has(label); i++) label = base + ' ' + i
+  return label
+}
+
+export function moveItem(items, target, destination) {
+  const source = siblingsOf(items, target)
+  if (!source) throw Error('This item is no longer in the collection.')
+  if (destination && (containsItem(target, destination) || !siblingsOf(items, destination))) {
+    throw Error('Choose a destination outside the item being moved.')
+  }
+  if (source === (destination?.items ?? items)) return items
+  function transform(list) {
+    const result = []
+    let changed = false
+    for (const item of list) {
+      if (item === target) {
+        changed = true
+        continue
+      }
+      if (item.items) {
+        const children = transform(item.items)
+        if (children !== item.items) {
+          changed = true
+          result.push({...item, items: children})
+          continue
+        }
+      }
+      result.push(item)
+    }
+    if (list === (destination?.items ?? items)) {
+      changed = true
+      result.push(target)
+    }
+    return changed ? result : list
+  }
+  return transform(items)
+}
+
+export function duplicateItem(items, target) {
+  const siblings = siblingsOf(items, target)
+  if (!siblings) throw Error('This item is no longer in the collection.')
+  const copy = structuredClone(target)
+  copy.name = nextCopyName(target.name, siblings.map(item => item.name))
+  // Inserting alongside the original keeps any open tab linked to the original object.
+  const index = siblings.indexOf(target)
+  const copySiblings = [...siblings.slice(0, index + 1), copy, ...siblings.slice(index + 1)]
+  if (siblings === items) return copySiblings
+  const parent = collectionOptions(items).find(({item}) => item.items === siblings).item
+  return replaceItem(items, parent, {...parent, items: copySiblings})
+}

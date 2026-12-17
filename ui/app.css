@@ -155,3 +155,48 @@ dialog input[type="file"] { max-width:100%; height:auto; padding:6px; }
   }
   #paneResize:hover,#paneResize:focus-visible { background:var(--accent); }
 }
+
+#popupMenu {
+  position:fixed; z-index:20; display:grid; min-width:155px; max-width:min(300px,calc(100vw - 16px));
+  max-height:min(360px,calc(100vh - 16px)); overflow:auto; padding:4px; border:1px solid var(--border);
+  border-radius:6px; background:var(--surface);
+}
+#popupMenu button { border:0; background:none; text-align:left; overflow-wrap:anywhere; font-weight:400; }
+#popupMenu button:focus-visible { outline-offset:-2px; background:var(--selected); }
+#popupMenu .menu-title { padding:4px 12px; font-size:11px; color:var(--muted); overflow-wrap:anywhere; }
+button.danger { color:var(--red); }
+.url-field #url { padding-right:42px; }
+#urlPreview { right:42px; }
+.field-with-variable { position:relative; display:flex; min-width:0; }
+.field-with-variable input { width:100%; padding-right:30px; }
+.row .field-with-variable input { padding-right:30px; }
+.field-variable,.row .field-variable {
+  position:absolute; inset-inline-end:3px; inset-block-start:50%; translate:0 -50%; min-height:24px; padding:0 4px;
+  border-color:transparent; background:var(--surface); color:var(--link); font:11px var(--mono);
+}
+.row .field-variable { width:24px; }
+.body-tools { display:flex; justify-content:flex-end; padding:0 16px 8px; }
+.body-tools button { font:12px var(--mono); }
+#settings { width:min(720px,calc(100% - 32px)); }
+.env-manager { display:grid; grid-template-columns:minmax(125px,1fr) minmax(0,2.5fr); gap:16px; }
+.env-list { display:flex; flex-direction:column; gap:8px; min-width:0; border-right:1px solid var(--border); padding-right:12px; }
+#environmentList { max-height:40vh; overflow:auto; }
+#environmentList button { display:block; width:100%; border-color:transparent; background:none; text-align:left; overflow-wrap:anywhere; }
+#environmentList button[aria-pressed="true"] { color:var(--link); background:var(--selected); }
+#environmentName { width:100%; }
+#environmentFields .dialog-field { margin-top:0; }
+.env-variable-header { display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; }
+#environmentRows { max-height:33vh; overflow:auto; }
+.env-row { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) 30px; gap:6px; margin-bottom:6px; }
+.env-row input,.env-row textarea { font:12px var(--mono); }
+.env-row textarea { min-height:32px; height:32px; margin:0; padding:6px 12px; }
+.env-row button { padding:0; }
+.env-actions { border-top:1px solid var(--border); padding-top:10px; margin-top:12px; display:flex; gap:6px; }
+.env-note { margin-bottom:4px; }
+#problem:not(:empty) { color:var(--red); }
+#problem:empty { display:none; }
+@media(max-width:550px) {
+  .env-manager { grid-template-columns:1fr; }
+  .env-list { border-right:0; border-bottom:1px solid var(--border); padding:0 0 8px; }
+  #environmentList { max-height:15vh; }
+}
