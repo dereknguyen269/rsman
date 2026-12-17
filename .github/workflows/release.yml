@@ -27,7 +27,14 @@ jobs:
       - run: cargo install tauri-cli --version "^2" --locked
       - if: runner.os == 'macOS'
         working-directory: desktop
-        run: cargo tauri build --bundles dmg
+        env:
+          APPLE_SIGNING_IDENTITY: '-'
+        run: |
+          cargo tauri build --bundles dmg
+          codesign --verify --deep --strict --verbose=2 target/release/bundle/macos/RESTman.app
+          for image in target/release/bundle/dmg/*.dmg; do
+            hdiutil verify "$image"
+          done
       - if: runner.os == 'Linux'
         working-directory: desktop
         run: cargo tauri build --bundles deb
