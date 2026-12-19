@@ -35,7 +35,7 @@ export async function runJavaScript(source, response) {
         (() => { "use strict";\n${source}\n })();
         return JSON.stringify(results);
       })()`
-      const result = vm.evalCode(program, 'restman-test.js', {type:'global'})
+      const result = vm.evalCode(program, 'rsman-test.js', {type:'global'})
       if (result.error) {
         result.error.dispose()
         throw Error('JavaScript failed or exceeded its time or memory limit.')

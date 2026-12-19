@@ -8,14 +8,14 @@ import {gzipSync} from 'node:zlib'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import {blank} from './ui/request.mjs'
-import {junit} from './cli/restman.mjs'
+import {junit} from './cli/rsman.mjs'
 import {evaluate} from './ui/checks.mjs'
 import {ChainVariables} from './ui/chain.mjs'
 
 const invoke = promisify(execFile)
 
 test('collection CLI chains values across requests and reports JUnit',async t=>{
- const workspace = await mkdtemp(join(tmpdir(),'restman-cli-'))
+ const workspace = await mkdtemp(join(tmpdir(),'rsman-cli-'))
  t.after(()=>rm(workspace,{recursive:true,force:true}))
  await mkdir(join(workspace,'.pmlite'))
  const server=createServer((req,res)=>{
@@ -48,7 +48,7 @@ test('collection CLI chains values across requests and reports JUnit',async t=>{
  await writeFile(join(workspace,'.pmlite','local.json'),JSON.stringify({Local:{base:'http://127.0.0.1:1'}}))
  const overrides=join(workspace,'env.json'), report=join(workspace,'junit.xml')
  await writeFile(overrides,JSON.stringify({base:baseUrl}))
- const args=['cli/restman.mjs','--workspace',workspace,'--env','Local','--env-file',overrides,'--junit',report]
+ const args=['cli/rsman.mjs','--workspace',workspace,'--env','Local','--env-file',overrides,'--junit',report]
  let result=await invoke(process.execPath,[...args,'--collection','API','--allow-scripts'])
  assert.match(result.stdout,/PASS API \/ Next/)
  let xml=await readFile(report,'utf8')

@@ -265,11 +265,11 @@ fn main() {
             if let Some(MenuItemKind::Submenu(app_menu)) = menu.items()?.into_iter().next() {
                 let settings = MenuItem::with_id(app, "settings", "Settings…", true, Some("CmdOrCtrl+,"))?;
                 app_menu.insert_items(&[&PredefinedMenuItem::separator(app)?, &settings], 1)?;
-                let about = PredefinedMenuItem::about(app, Some("About RESTMan"), Some(AboutMetadata {
-                    name: Some("RESTMan".into()),
+                let about = PredefinedMenuItem::about(app, Some("About rsman"), Some(AboutMetadata {
+                    name: Some("rsman".into()),
                     version: Some(env!("CARGO_PKG_VERSION").into()),
                     comments: Some("A fast, local-first REST client. Requests, environments and history stay on this Mac.".into()),
-                    copyright: Some("© 2026 RESTMan".into()),
+                    copyright: Some("© 2026 rsman".into()),
                     credits: Some("Built with Tauri, Rust, CodeMirror and QuickJS.".into()),
                     icon: app.default_window_icon().cloned(),
                     ..Default::default()
@@ -300,7 +300,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![workspace, send_request, cancel_request, save_response])
         .run(tauri::generate_context!())
-        .expect("Failed to run RESTMan");
+        .expect("Failed to run rsman");
 }
 
 #[cfg(test)]

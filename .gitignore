@@ -1,4 +1,4 @@
-/restman
+/rsman
 /assets.h
 /build/
 *.zip
@@ -10,6 +10,6 @@
 /node_modules/
 /ui/script-runtime.mjs
 /ui/script-licenses.txt
-/restman-*.tgz
+/rsman-*.tgz
 /ui/code-editor.mjs
 /ui/editor-licenses.txt

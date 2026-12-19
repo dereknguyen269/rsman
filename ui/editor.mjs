@@ -152,7 +152,7 @@ async function upgradeBodyEditor(textarea,picker){
    bodyEditorPromise??=import('./code-editor.mjs')
    await bodyEditorPromise
    if(!textarea.isConnected)return
-   const ed=document.createElement('restman-script-editor')
+   const ed=document.createElement('rsman-script-editor')
    ed.setAttribute('mode',r.type==='JSON'?'json':'raw')
    ed.setAttribute('data-label','Request body')
    ed.setAttribute('data-placeholder',r.type==='JSON'?'{\n  "key": "value"\n}':'Request body')
@@ -160,7 +160,7 @@ async function upgradeBodyEditor(textarea,picker){
    ed.value=r.body
    ed.onEdit=value=>{r.body=value;scheduleStateRefresh();scheduleValidateBody()}
    ed.onFormat=()=>formatBody()
-   if(picker)ed.addEventListener('restman-insert-variable',()=>picker.click())
+   if(picker)ed.addEventListener('rsman-insert-variable',()=>picker.click())
    textarea.upgradedElement=ed
    currentBodyEditor=ed
    const hadFocus=document.activeElement===textarea
@@ -288,7 +288,7 @@ $('#apply').onclick=async()=>{
 }
 const invoke=window.__TAURI__?.core.invoke
 function api(op,body=null,expectedRevision=null){
- if(!invoke)throw Error('Open RESTMan from its desktop executable.')
+ if(!invoke)throw Error('Open rsman from its desktop executable.')
  return invoke('workspace',{op,body,expectedRevision})
 }
 function toast(message,kind='success',actionLabel,actionFn){
@@ -339,7 +339,7 @@ const scriptAccess={enabled:()=>scriptEnabled,set:value=>{scriptEnabled=value}}
 function effectiveEnvironment(scope=env.value){return chains.values(scope,envs[scope])}
 function saveDrafts(){ // unsaved scratch tabs survive a reload; tabs opened from a saved request are not kept
  if(!ready)return
- try{localStorage.setItem('restman.drafts',JSON.stringify({tabs:tabs.filter(t=>!t.source).map(t=>({name:t.name,r:t.r,response:t.response&&JSON.stringify(t.response).length<500000?t.response:null})),active:Math.max(0,tabs.filter(t=>!t.source).indexOf(current))}))}catch{}
+ try{localStorage.setItem('rsman.drafts',JSON.stringify({tabs:tabs.filter(t=>!t.source).map(t=>({name:t.name,r:t.r,response:t.response&&JSON.stringify(t.response).length<500000?t.response:null})),active:Math.max(0,tabs.filter(t=>!t.source).indexOf(current))}))}catch{}
 }
 function refreshFooter(){
  const footerEnv=$('#footerEnv'),footerState=$('#footerState')
@@ -368,14 +368,14 @@ function applyTheme(mode){
    toggle.setAttribute('aria-label','Theme: '+mode+'. Activate to change theme.')
    toggle.title='Theme: '+mode+' (click to change)'
  }
- try{localStorage.setItem('restman.theme',mode)}catch{}
+ try{localStorage.setItem('rsman.theme',mode)}catch{}
 }
 matchMedia('(prefers-color-scheme: light)').addEventListener('change',()=>{if(themeMode==='system')applyTheme('system')})
 function cycleTheme(){applyTheme(themeMode==='system'?'dark':themeMode==='dark'?'light':'system')}
 function setSidebar(open){
  document.querySelector('.workspace').classList.toggle('no-sidebar',!open)
  $('#panelToggle').setAttribute('aria-pressed',String(open))
- try{localStorage.setItem('restman.sidebar',open?'1':'0')}catch{}
+ try{localStorage.setItem('rsman.sidebar',open?'1':'0')}catch{}
 }
 function resolved(){return resolve(r,effectiveEnvironment())}
 function button(parent,label,fn){
@@ -689,7 +689,7 @@ function choices(value){
 }
 function selectEnvironment(value){
  env.value=Object.hasOwn(envs,value)?value:''
- try{localStorage.setItem('restman.environment',env.value)}catch{}
+ try{localStorage.setItem('rsman.environment',env.value)}catch{}
  refreshFooter()
 }
 env.onchange=()=>selectEnvironment(env.value)
@@ -1046,7 +1046,7 @@ function tablistKeys(nav){
 compare=createCompare({getTabs:()=>tabs,getCurrent:()=>current,nameOf:displayTabName,toast,redrawMain:()=>current&&drawResponse(current)})
 $('#responseOutput').addEventListener('table-change',()=>clearResponseSearch())
 tablistKeys($('#requestTabs'));tablistKeys($('#responseTabs'))
-main.addEventListener('restman-state-change',scheduleStateRefresh)
+main.addEventListener('rsman-state-change',scheduleStateRefresh)
 addEventListener('beforeunload',event=>{if(tabs.some(isDirtyTab)){event.preventDefault();event.returnValue=''}})
 const searchDialog=$('#searchDialog'),searchInput=$('#searchInput'),searchResults=$('#searchResults')
 const mac=/Mac|iPhone|iPad/.test(navigator.platform)
@@ -1192,16 +1192,16 @@ paneResize.onkeydown=event=>{
 const settings=$('#settingsDialog')
 function openSettings(){$('#settingsTheme').value=themeMode;settings.showModal()}
 $('#settingsTheme').onchange=ev=>applyTheme(ev.target.value)
-$('#clearDrafts').onclick=()=>{try{localStorage.removeItem('restman.drafts')}catch{};toast('Saved drafts cleared. Open tabs stay until you close them.','info')}
+$('#clearDrafts').onclick=()=>{try{localStorage.removeItem('rsman.drafts')}catch{};toast('Saved drafts cleared. Open tabs stay until you close them.','info')}
 $('#settingsClose').onclick=()=>settings.close()
 window.__TAURI__?.event?.listen('open-settings',openSettings)
 $('#themeToggle').onclick=()=>cycleTheme()
 $('#panelToggle').onclick=()=>setSidebar(document.querySelector('.workspace').classList.contains('no-sidebar'))
-try{applyTheme(localStorage.getItem('restman.theme')||'system')}catch{applyTheme('system')}
-try{setSidebar(localStorage.getItem('restman.sidebar')!=='0')}catch{setSidebar(true)}
+try{applyTheme(localStorage.getItem('rsman.theme')||'system')}catch{applyTheme('system')}
+try{setSidebar(localStorage.getItem('rsman.sidebar')!=='0')}catch{setSidebar(true)}
 {
  let saved=null
- try{saved=JSON.parse(localStorage.getItem('restman.drafts'))}catch{}
+ try{saved=JSON.parse(localStorage.getItem('rsman.drafts'))}catch{}
  const drafts=saved?.tabs?.filter(d=>d?.r&&typeof d.r==='object')??[]
  if(drafts.length){for(const d of drafts){openTab(d.name||'Untitled',{...blank(),...d.r});if(d.response)tabs[tabs.length-1].response=d.response};activate(tabs[Math.min(saved.active||0,tabs.length-1)])}
  else openTab('Untitled')
@@ -1211,6 +1211,6 @@ try{
  const prefs=JSON.parse(await api('local'))
  envs=Array.isArray(prefs)?{}:prefs
  let selected=''
- try{selected=localStorage.getItem('restman.environment')??''}catch{}
+ try{selected=localStorage.getItem('rsman.environment')??''}catch{}
  choices(selected);drawTree();ready=true
 }catch(e){$('#error').textContent='Cannot open workspace. '+(e.message??String(e))}

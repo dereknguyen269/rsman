@@ -1,4 +1,4 @@
-name: RESTMan
+name: rsman
 on:
   push:
     branches: [main]
@@ -38,7 +38,7 @@ jobs:
           for image in target/release/bundle/dmg/*.dmg; do
             hdiutil verify "$image"
             hdiutil attach -readonly -nobrowse -mountpoint "$mount_dir" "$image"
-            codesign --verify --deep --strict --verbose=2 "$mount_dir/RESTMan.app"
+            codesign --verify --deep --strict --verbose=2 "$mount_dir/rsman.app"
             hdiutil detach "$mount_dir"
           done
       - if: runner.os == 'Linux'
@@ -52,12 +52,12 @@ jobs:
       - if: runner.os == 'Linux'
         uses: actions/upload-artifact@v4
         with:
-          name: restman-cli
-          path: restman-*.tgz
+          name: rsman-cli
+          path: rsman-*.tgz
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: restman-${{ matrix.os }}
+          name: rsman-${{ matrix.os }}
           path: |
             desktop/target/release/bundle/dmg/*.dmg
             desktop/target/release/bundle/deb/*.deb

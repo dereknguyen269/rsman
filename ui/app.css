@@ -239,7 +239,7 @@ button.danger { color:var(--red); }
 #requestTabs { overflow-x:auto; flex:none; }
 #requestTabs button { flex:none; }
 
-restman-script-editor {
+rsman-script-editor {
   display:block;
   margin-top:8px;
   border:1px solid var(--border);
@@ -247,7 +247,7 @@ restman-script-editor {
   overflow:hidden;
   background:var(--editor-bg);
 }
-restman-script-editor:focus-within { border-color:var(--accent); }
+rsman-script-editor:focus-within { border-color:var(--accent); }
 .code-toolbar,.code-status {
   display:flex;
   align-items:center;
@@ -324,7 +324,7 @@ restman-script-editor:focus-within { border-color:var(--accent); }
 .env-row textarea.env-masked { -webkit-text-security:disc; }
 .env-variable-header input { flex:1; min-width:0; margin:0 8px; height:28px; }
 #footerState { margin-left:auto; }
-main restman-script-editor { margin:0 16px 12px; }
+main rsman-script-editor { margin:0 16px 12px; }
 #environmentUndo { margin:0 0 8px; }
 .menu-filter { width:100%; height:30px; margin:2px 0 4px; font-size:12px; }
 .menu-meta { color:var(--muted); font-size:11px; margin-left:8px; }

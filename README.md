@@ -1,6 +1,6 @@
-# RESTMan
+# rsman
 
-RESTMan is a desktop API client with a Rust backend and a Tauri window.
+rsman is a desktop API client with a Rust backend and a Tauri window.
 
 ![Request and response](docs/screenshots/request-response.png)
 
@@ -20,12 +20,12 @@ cd desktop
 cargo tauri build --bundles app,dmg
 ```
 
-Open RESTMan.app from desktop/target/release/bundle/macos or use the DMG in desktop/target/release/bundle/dmg. The build follows the active Rust toolchain architecture, so an Apple Silicon Mac builds for ARM64 by default.
+Open rsman.app from desktop/target/release/bundle/macos or use the DMG in desktop/target/release/bundle/dmg. The build follows the active Rust toolchain architecture, so an Apple Silicon Mac builds for ARM64 by default.
 
-Finder launches use the RESTMan application data directory. To open an existing project and its .pmlite/ files, pass its directory to the executable:
+Finder launches use the rsman application data directory. To open an existing project and its .pmlite/ files, pass its directory to the executable:
 
 ```sh
-./target/release/restman /path/to/project
+./target/release/rsman /path/to/project
 ```
 
 ## Daily use
@@ -37,13 +37,13 @@ Finder launches use the RESTMan application data directory. To open an existing 
 5. Click Import Postman. Choose a Postman Collection v2.1 JSON or Environment JSON export. Alternatively paste the full JSON and click Preview. Check the list and warnings, then click Import. Existing names get numeric suffixes. Request values are saved as entered. Disabled environment variables are omitted. Collection variables become a separate environment. Only one environment is active at a time, so combine any required values in Environments. Path parameters with missing values become {{name}} placeholders. Requests with unsupported auth or body modes are skipped. Scripts are never executed.
 6. Read the response as Body, Table, Raw, Headers, Overview or Tests. Table appears for JSON. It shows an array of objects, or the main array inside an object such as `rows`, as a sortable grid with expandable nested values and 200-row paging.
 7. Click Compare to read a second response next to the current one. Pick another open tab (live) or pin a snapshot of the current response. Highlight differences marks changed, added and removed JSON keys, with ↑ and ↓ to jump between changes. Below 1600 px wide the request pane hides while comparing, and ⌘↵ still sends.
-8. Open Settings… from the RESTMan menu (⌘,) or the command palette to choose the theme and clear saved drafts.
+8. Open Settings… from the rsman menu (⌘,) or the command palette to choose the theme and clear saved drafts.
 
 Import Postman accepts collection v2.1 JSON, nested folders, inherited supported auth, raw and URL-encoded bodies, headers and query rows. Collection variables become a local environment. Check warnings for skipped features. Scripts, multipart, advanced authorization, dynamic variables and multi-level variable resolution are outside this build.
 
 ## Storage and privacy
 
-Commit .pmlite/collections.json after reviewing it. This is one pretty-printed JSON tree. Values entered directly in URLs, bodies, headers or auth are stored verbatim. Use placeholders for secrets. The app stores environments unencrypted in .pmlite/local.json and creates .pmlite/.gitignore if absent. Verify local.json and *.tmp are ignored before committing. If RESTMan detects that collections changed on disk before saving, it asks you to reload. Reloading preserves the contents of open tabs as unsaved requests.
+Commit .pmlite/collections.json after reviewing it. This is one pretty-printed JSON tree. Values entered directly in URLs, bodies, headers or auth are stored verbatim. Use placeholders for secrets. The app stores environments unencrypted in .pmlite/local.json and creates .pmlite/.gitignore if absent. Verify local.json and *.tmp are ignored before committing. If rsman detects that collections changed on disk before saving, it asks you to reload. Reloading preserves the contents of open tabs as unsaved requests.
 
 The desktop UI invokes Rust directly. Requests use reqwest with TLS verification, a 60-second timeout and a 16 MiB request and response limit. Redirects require a separate request.
 
@@ -65,13 +65,13 @@ The theme button in the top bar cycles system, dark, and light themes. While a r
 
 ## Collection runner and CI
 
-Run saved requests in collection order with Node.js 22 or later. No RESTMan desktop process is required.
+Run saved requests in collection order with Node.js 22 or later. No rsman desktop process is required.
 
 ```sh
-node cli/restman.mjs --workspace . --env Staging --collection 'API / Smoke' --junit report.xml
+node cli/rsman.mjs --workspace . --env Staging --collection 'API / Smoke' --junit report.xml
 ```
 
-Or install the `restman-0.2.1.tgz` build artifact locally and call `restman-run` with the same options. In CI, `--env-file` accepts a flat JSON object of variable overrides, so secrets can be injected without committing `.pmlite/local.json`. Use `--allow-scripts` to run optional JavaScript tests. When running from source, build their runtime first with `npm ci` and `npm run build:script`.
+Or install the `rsman-0.2.1.tgz` build artifact locally and call `rsman-run` with the same options. In CI, `--env-file` accepts a flat JSON object of variable overrides, so secrets can be injected without committing `.pmlite/local.json`. Use `--allow-scripts` to run optional JavaScript tests. When running from source, build their runtime first with `npm ci` and `npm run build:script`.
 
 The runner continues through failures and writes a JUnit report when requested. Exit codes are 0 for passing checks, 1 for request or check failures, and 2 for setup or usage errors. By default, HTTP 4xx and 5xx fail a request. Add an explicit status assertion to test an expected error response. The report includes check and capture names without listing captured values.
 

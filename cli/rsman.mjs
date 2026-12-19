@@ -14,7 +14,7 @@ import {readResponse} from '../ui/response.mjs'
 import {ChainVariables} from '../ui/chain.mjs'
 
 const LIMIT = 16 * 1024 * 1024
-const help = `Usage: node cli/restman.mjs [options]
+const help = `Usage: node cli/rsman.mjs [options]
 
   --workspace PATH   Project directory containing .pmlite/ (default: cwd)
   --env NAME         Named environment in .pmlite/local.json
@@ -120,7 +120,7 @@ export function junit(runs) {
     return '  <testcase classname="'+xml(result.path.join(' / '))+'" name="'+xml(result.name)+'">'+detail+'</testcase>'
   })
   return ['<?xml version="1.0" encoding="UTF-8"?>',
-    '<testsuite name="RESTMan" tests="'+results.length+'" failures="'+failed+'" skipped="'+skipped+'" time="'+total+'">',
+    '<testsuite name="rsman" tests="'+results.length+'" failures="'+failed+'" skipped="'+skipped+'" time="'+total+'">',
     ...cases,'</testsuite>',''].join('\n')
 }
 
@@ -181,5 +181,5 @@ function isMain() {
 
 if (isMain()) {
   try { process.exitCode = await run(process.argv.slice(2)) }
-  catch(error){console.error('RESTMan: '+(error.message??String(error)));process.exitCode=2}
+  catch(error){console.error('rsman: '+(error.message??String(error)));process.exitCode=2}
 }

@@ -1,5 +1,5 @@
 {
-  "name": "restman",
+  "name": "rsman",
   "private": true,
   "type": "module",
   "engines": {
@@ -25,10 +25,10 @@
   },
   "version": "0.2.1",
   "bin": {
-    "restman-run": "./cli/restman.mjs"
+    "rsman-run": "./cli/rsman.mjs"
   },
   "files": [
-    "cli/restman.mjs",
+    "cli/rsman.mjs",
     "ui/chain.mjs",
     "ui/checks.mjs",
     "ui/request.mjs",
