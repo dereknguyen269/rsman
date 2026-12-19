@@ -5,13 +5,15 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashMap,
     fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::Duration,
 };
-use tauri::{Manager, State};
+use tokio::sync::Notify;
+use tauri::{menu::{AboutMetadata, Menu, MenuItem, MenuItemKind, PredefinedMenuItem}, Emitter, Manager, State};
 use tempfile::NamedTempFile;
 
 const LIMIT: usize = 16 * 1024 * 1024;
@@ -24,6 +26,7 @@ struct Workspace {
 struct App {
     workspace: Workspace,
     client: Client,
+    inflight: Mutex<HashMap<String, Arc<Notify>>>,
 }
 
 #[derive(Deserialize)]
@@ -151,45 +154,138 @@ async fn workspace(
 }
 
 #[tauri::command]
-async fn send_request(state: State<'_, App>, request: Request) -> Result<String, String> {
-    let url = Url::parse(&request.url).map_err(message)?;
-    if !matches!(url.scheme(), "http" | "https") || url.host().is_none() {
-        return Err("Enter an HTTP(S) URL".into());
+async fn cancel_request(state: State<'_, App>, request_id: String) -> Result<(), String> {
+    let notify = state.inflight.lock().map_err(message)?.get(&request_id).cloned();
+    if let Some(notify) = notify {
+        notify.notify_one();
     }
-    let method = Method::from_bytes(request.method.as_bytes()).map_err(message)?;
-    let mut headers = HeaderMap::new();
-    let mut size = request.url.len() + request.body.as_ref().map_or(0, String::len);
-    for (name, value) in request.headers {
-        size += name.len() + value.len();
-        if size > LIMIT { return Err("Request exceeds 16 MiB".into()); }
-        headers.append(
-            HeaderName::from_bytes(name.as_bytes()).map_err(message)?,
-            HeaderValue::from_str(&value).map_err(message)?,
-        );
-    }
-    if size > LIMIT { return Err("Request exceeds 16 MiB".into()); }
-    let mut builder = state.client.request(method, url).headers(headers);
-    if let Some(body) = request.body { builder = builder.body(body); }
-    let mut response = builder.send().await.map_err(message)?;
-    let status = response.status();
-    let mut output = format!("{:?} {} {}\n", response.version(), status.as_u16(), status.canonical_reason().unwrap_or(""));
-    for (name, value) in response.headers() {
-        output.push_str(&format!("{}: {}\n", name, String::from_utf8_lossy(value.as_bytes())));
-    }
-    output.push('\n');
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(message)? {
-        if output.len() + bytes.len() + chunk.len() > LIMIT {
-            return Err("Response exceeds 16 MiB".into());
+    Ok(())
+}
+
+#[tauri::command]
+async fn send_request(state: State<'_, App>, request: Request, request_id: String) -> Result<String, String> {
+    let notify = Arc::new(Notify::new());
+    state.inflight.lock().map_err(message)?.insert(request_id.clone(), notify.clone());
+    let client = state.client.clone();
+    let work = async move {
+        let url = Url::parse(&request.url).map_err(message)?;
+        if !matches!(url.scheme(), "http" | "https") || url.host().is_none() {
+            return Err("Enter an HTTP(S) URL".into());
         }
-        bytes.extend_from_slice(&chunk);
+        let method = Method::from_bytes(request.method.as_bytes()).map_err(message)?;
+        let mut headers = HeaderMap::new();
+        let mut size = request.url.len() + request.body.as_ref().map_or(0, String::len);
+        for (name, value) in request.headers {
+            size += name.len() + value.len();
+            if size > LIMIT { return Err("Request exceeds 16 MiB".into()); }
+            headers.append(
+                HeaderName::from_bytes(name.as_bytes()).map_err(message)?,
+                HeaderValue::from_str(&value).map_err(message)?,
+            );
+        }
+        if size > LIMIT { return Err("Request exceeds 16 MiB".into()); }
+        let mut builder = client.request(method, url).headers(headers);
+        if let Some(body) = request.body { builder = builder.body(body); }
+        let mut response = builder.send().await.map_err(message)?;
+        let status = response.status();
+        let mut output = format!("{:?} {} {}\n", response.version(), status.as_u16(), status.canonical_reason().unwrap_or(""));
+        for (name, value) in response.headers() {
+            output.push_str(&format!("{}: {}\n", name, String::from_utf8_lossy(value.as_bytes())));
+        }
+        output.push('\n');
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(message)? {
+            if output.len() + bytes.len() + chunk.len() > LIMIT {
+                return Err("Response exceeds 16 MiB".into());
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        output.push_str(&String::from_utf8_lossy(&bytes));
+        Ok(output)
+    };
+    let result = tokio::select! {
+        biased;
+        result = work => result,
+        _ = notify.notified() => Err("CANCELLED".into()),
+    };
+    if let Ok(mut inflight) = state.inflight.lock() {
+        inflight.remove(&request_id);
     }
-    output.push_str(&String::from_utf8_lossy(&bytes));
-    Ok(output)
+    result
+}
+
+fn response_filename(filename: &str) -> String {
+    let base = Path::new(filename).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut sanitized: String = base.chars().map(|c| {
+        if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { '-' } else { c }
+    }).collect();
+    sanitized = sanitized.trim().trim_start_matches('.').trim_end_matches(['.', ' ']).to_string();
+    if sanitized.is_empty() { sanitized = "response".into(); }
+    let lower = sanitized.to_ascii_lowercase();
+    if !lower.ends_with(".json") && !lower.ends_with(".txt") { sanitized.push_str(".txt"); }
+    sanitized
+}
+
+#[tauri::command]
+async fn save_response(filename: String, content: String) -> Result<String, String> {
+    if content.len() > LIMIT { return Err("Response exceeds 16 MiB".into()); }
+    let sanitized = response_filename(&filename);
+    let (stem, extension) = match sanitized.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() => (stem.to_string(), ext.to_string()),
+        _ => (sanitized.clone(), "txt".into()),
+    };
+    let home = if cfg!(windows) {
+        std::env::var("USERPROFILE").map_err(message)?
+    } else {
+        std::env::var("HOME").map_err(message)?
+    };
+    let directory = PathBuf::from(home).join("Downloads");
+    fs::create_dir_all(&directory).map_err(message)?;
+    for attempt in 0..100 {
+        let name = if attempt == 0 { sanitized.clone() } else { format!("{} ({}){}", stem, attempt, extension) };
+        let candidate = directory.join(&name);
+        if candidate.exists() { continue; }
+        let mut temp = NamedTempFile::new_in(&directory).map_err(message)?;
+        temp.write_all(content.as_bytes()).map_err(message)?;
+        temp.as_file().sync_all().map_err(message)?;
+        match temp.persist(&candidate) {
+            Ok(_) => return Ok(candidate.to_string_lossy().into_owned()),
+            Err(_) => continue,
+        }
+    }
+    Err("Could not find an available filename in Downloads".into())
 }
 
 fn main() {
     tauri::Builder::default()
+        .menu(|app| {
+            let menu = Menu::default(app)?;
+            // macOS keeps Settings in the app menu, right after About
+            #[cfg(target_os = "macos")]
+            if let Some(MenuItemKind::Submenu(app_menu)) = menu.items()?.into_iter().next() {
+                let settings = MenuItem::with_id(app, "settings", "Settings…", true, Some("CmdOrCtrl+,"))?;
+                app_menu.insert_items(&[&PredefinedMenuItem::separator(app)?, &settings], 1)?;
+                let about = PredefinedMenuItem::about(app, Some("About RESTMan"), Some(AboutMetadata {
+                    name: Some("RESTMan".into()),
+                    version: Some(env!("CARGO_PKG_VERSION").into()),
+                    comments: Some("A fast, local-first REST client. Requests, environments and history stay on this Mac.".into()),
+                    copyright: Some("© 2026 RESTMan".into()),
+                    credits: Some("Built with Tauri, Rust, CodeMirror and QuickJS.".into()),
+                    icon: app.default_window_icon().cloned(),
+                    ..Default::default()
+                }))?;
+                if let Some(old) = app_menu.items()?.into_iter().next() {
+                    app_menu.remove(&old)?;
+                }
+                app_menu.insert(&about, 0)?;
+            }
+            Ok(menu)
+        })
+        .on_menu_event(|app, event| {
+            if event.id() == "settings" {
+                let _ = app.emit("open-settings", ());
+            }
+        })
         .setup(|app| {
             let workspace = match std::env::args_os().nth(1) {
                 Some(directory) => fs::canonicalize(directory)?.join(".pmlite"),
@@ -199,10 +295,10 @@ fn main() {
                 .timeout(Duration::from_secs(60))
                 .redirect(reqwest::redirect::Policy::none())
                 .build()?;
-            app.manage(App { workspace: Workspace { root: workspace, lock: Mutex::new(()) }, client });
+            app.manage(App { workspace: Workspace { root: workspace, lock: Mutex::new(()) }, client, inflight: Mutex::new(HashMap::new()) });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![workspace, send_request])
+        .invoke_handler(tauri::generate_handler![workspace, send_request, cancel_request, save_response])
         .run(tauri::generate_context!())
         .expect("Failed to run RESTMan");
 }
@@ -267,5 +363,15 @@ mod tests {
         assert!(fs::read_to_string(workspace.root.join(".gitignore")).unwrap().lines().any(|rule| rule == "local.json"));
         assert_eq!(snapshot(&workspace)["content"], "[]");
         assert!(workspace.access("local", None, None).unwrap().contains("placeholder"));
+    }
+
+    #[test]
+    fn response_filename_is_sanitized() {
+        assert_eq!(response_filename("api-example-users.json"), "api-example-users.json");
+        assert_eq!(response_filename("../../etc/passwd"), "passwd.txt");
+        assert_eq!(response_filename("a:b*c?.txt"), "a-b-c-.txt");
+        assert_eq!(response_filename("..hidden"), "hidden.txt");
+        assert_eq!(response_filename(""), "response.txt");
+        assert_eq!(response_filename("  name.JSON  "), "name.JSON");
     }
 }

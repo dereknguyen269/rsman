@@ -4,19 +4,23 @@ version = "0.2.1"
 edition = "2021"
 
 [build-dependencies]
-tauri-build = "2"
+tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = "2"
+tauri = { version = "2", features = [] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip", "brotli", "deflate"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 tempfile = "3"
+tokio = { version = "1", features = ["macros", "sync"] }
 
 [profile.release]
 strip = true
-lto = "thin"
+lto = true
+opt-level = "s"
+codegen-units = 1
+panic = "abort"
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]
