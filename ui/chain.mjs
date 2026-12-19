@@ -23,5 +23,13 @@ export class ChainVariables {
     }
   }
 
+  capturedKeys(scope) {
+    const keys = new Set()
+    for (const [key, entry] of this.scopes.get(scope) ?? []) {
+      if (entry.value !== undefined) keys.add(key)
+    }
+    return keys
+  }
+
   clear(scope) { this.scopes.delete(scope) }
 }

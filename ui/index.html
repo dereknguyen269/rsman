@@ -8,40 +8,43 @@
 <script type="module" src="editor.mjs"></script>
 </head>
 <body>
-<header class="top-bar">
-  <div class="brand"><img src="brand.png" alt="" width="28" height="28"><strong>REST<span class="brand-accent">Man</span></strong></div><span class="workspace-name">Local workspace</span>
-  <button id="search" class="search-button">Command palette <kbd data-shortcut="K">⌘K</kbd></button>
-  <label class="environment"><span>Environment</span> <select id="env" aria-label="Environment"><option value="">None</option></select></label>
+<a class="skip-link" href="#url">Skip to request URL</a>
+<header class="top-bar" data-tauri-drag-region>
+  <div class="brand"><img src="brand.png" alt="" width="28" height="28"><strong>REST<span class="brand-accent">Man</span></strong></div><span class="workspace-name" title="Requests are saved in this local workspace">Local workspace</span>
+  <button id="search" class="search-button"><span data-icon="search"></span>Command palette <kbd data-shortcut="K">⌘K</kbd></button>
+  <label class="environment"><span>Environment</span> <select id="env" aria-label="Environment"><option value="">No environment</option></select></label>
+  <button id="themeToggle" class="icon-btn" type="button" aria-label="Theme: system"><span data-icon="monitor"></span></button>
+  <h1 class="visually-hidden">RESTMan</h1>
 </header>
 <div class="workspace">
   <nav class="rail" aria-label="Workspace">
-    <button id="apiRail" class="current" aria-pressed="true">API</button>
-    <button disabled title="OpenAPI editing is unavailable">Spec</button>
-    <button id="manage">Env</button>
-    <button id="logRail" aria-pressed="false">Log</button>
+    <button id="apiRail" class="current" aria-pressed="true"><span data-icon="globe" data-icon-size="18"></span>API</button>
+    <button id="manage" aria-label="Manage environments" title="Manage environments"><span data-icon="sliders" data-icon-size="18"></span>Envs</button>
+    <button id="logRail" aria-pressed="false"><span data-icon="history" data-icon-size="18"></span>History</button>
+    <button id="panelToggle" aria-pressed="true" title="Toggle sidebar (⌘B)"><span data-icon="panel" data-icon-size="18"></span>Sidebar</button>
   </nav>
   <aside class="sidebar" aria-label="Request library">
     <div id="collectionView">
-      <button id="newRequest" class="new-request">＋ New request</button>
-      <div class="sidebar-label"><span>Collections</span><button id="folder" title="New collection" aria-label="New collection">＋</button></div>
+      <button id="newRequest" class="new-request with-icon"><span data-icon="plus"></span>New request</button>
+      <div class="sidebar-label"><span>Collections</span><button id="folder" title="New collection" aria-label="New collection"><span data-icon="plus"></span></button></div>
       <button id="reloadCollections" hidden>Reload collections</button>
       <div id="tree"><p class="empty">No saved requests yet.</p></div>
     </div>
     <div id="historyView" hidden>
-      <div class="sidebar-label">History</div>
-      <div id="recent"><p class="empty">Send a request to start your history.</p></div>
+      <div class="sidebar-label" title="History is kept in memory for this session only and is lost on reload">History (this session)</div>
+      <div id="recent"><p class="empty">Send a request to start your history. It is kept for this session only.</p></div>
     </div>
-    <button id="postman" class="import-postman">Import Postman</button>
+    <button id="postman" class="import-postman link-button">Import Postman collection…</button>
     <div id="resize" role="separator" aria-label="Collection sidebar width" aria-orientation="vertical" tabindex="0" aria-valuemin="160" aria-valuemax="360" aria-valuenow="240"></div>
   </aside>
   <div class="editors">
     <div class="tabs-bar">
       <div id="tabs" aria-label="Open requests"></div>
       <div class="request-actions">
-        <button id="imp" title="Import cURL">Import cURL</button>
-        <button id="exp" title="Export cURL">Export</button>
-        <button id="save">Save as…</button>
-        <button id="update">Save</button>
+        <button id="imp" class="quiet" title="Import cURL"><span data-icon="upload"></span>Import cURL</button>
+        <button id="exp" class="quiet" title="Export as cURL"><span data-icon="download"></span>Export cURL</button>
+        <button id="save" class="quiet"><span data-icon="save"></span>Save as…</button>
+        <button id="update" class="primary"><span data-icon="save"></span>Save</button>
       </div>
     </div>
     <div class="panes">
@@ -49,54 +52,97 @@
         <div class="url-bar">
           <select id="method" aria-label="Method"></select>
           <div class="url-field"><div id="urlPreview" aria-hidden="true"></div><input id="url" aria-label="URL" placeholder="https://api.example.com" spellcheck="false" autocomplete="off"><button id="urlVariables" class="field-variable" type="button" aria-label="Insert URL variable" title="Insert URL variable">{ }</button></div>
-          <button id="send" class="primary">Send <kbd data-shortcut="↵">⌘↵</kbd></button>
+          <button id="send" class="primary"><span data-icon="send" id="sendIcon"></span><span id="sendLabel">Send</span> <kbd data-shortcut="↵">⌘↵</kbd></button>
+          <button id="cancelSend" hidden>Cancel</button>
         </div>
-        <nav id="requestTabs" class="pane-tabs" aria-label="Request options"></nav>
+        <nav id="requestTabs" class="pane-tabs" role="tablist" aria-label="Request options"></nav>
         <p id="error" role="alert"></p>
-        <main></main>
+        <main id="requestPanel" role="tabpanel" tabindex="0"></main>
       </section>
-      <div id="paneResize" role="separator" aria-label="Request pane width" aria-orientation="vertical" tabindex="0" aria-valuemin="30" aria-valuemax="70" aria-valuenow="50" title="Drag to resize request and response"></div>
+      <div id="paneResize" role="separator" aria-label="Request pane width" aria-orientation="vertical" tabindex="0" aria-valuemin="30" aria-valuemax="70" aria-valuenow="50" title="Drag to resize request and response. Double-click to reset."></div>
       <section class="response-pane" aria-label="Response">
         <div class="response-summary" aria-live="polite">
           <span id="responseLabel">Response</span>
           <span id="responseStatus" hidden></span>
           <span id="responseMeta"></span>
+          <span class="response-actions">
+            <button id="compareToggle" type="button" aria-pressed="false" title="Compare responses side by side. On narrow windows the request pane hides; ⌘↵ still sends."><span data-icon="columns"></span>Compare</button>
+            <button id="copyResponse" type="button" disabled title="Copy response body"><span data-icon="copy"></span>Copy</button>
+            <button id="saveResponse" type="button" disabled title="Save response body to a file"><span data-icon="download"></span>Save</button>
+            <button id="findResponse" type="button" disabled title="Search in response (Ctrl+F)"><span data-icon="search"></span>Search</button>
+          </span>
         </div>
-        <nav class="pane-tabs" id="responseTabs" aria-label="Response views">
-          <button data-view="Body" aria-pressed="true">Body</button>
-          <button data-view="Raw" aria-pressed="false">Raw</button>
-          <button data-view="Headers" aria-pressed="false">Headers</button>
-          <button data-view="Timeline" aria-pressed="false">Timeline</button>
-          <button data-view="Tests" aria-pressed="false">Tests</button>
+        <div id="responseFind" hidden>
+          <input id="responseFindInput" type="search" placeholder="Search response…" aria-label="Search in response" autocomplete="off">
+          <span id="responseFindCount" aria-live="polite"></span>
+          <button id="responseFindPrev" type="button">Previous</button>
+          <button id="responseFindNext" type="button">Next</button>
+          <button id="responseFindClose" type="button">Close</button>
+        </div>
+        <nav class="pane-tabs" id="responseTabs" role="tablist" aria-label="Response views">
+          <button data-view="Body" id="response-tab-Body" role="tab" aria-controls="responseOutput" aria-selected="true">Body</button>
+          <button data-view="Table" id="response-tab-Table" role="tab" aria-controls="responseOutput" aria-selected="false" tabindex="-1" hidden>Table</button>
+          <button data-view="Raw" id="response-tab-Raw" role="tab" aria-controls="responseOutput" aria-selected="false" tabindex="-1">Raw</button>
+          <button data-view="Headers" id="response-tab-Headers" role="tab" aria-controls="responseOutput" aria-selected="false" tabindex="-1">Headers</button>
+          <button data-view="Overview" id="response-tab-Overview" role="tab" aria-controls="responseOutput" aria-selected="false" tabindex="-1">Overview</button>
+          <button data-view="Tests" id="response-tab-Tests" role="tab" aria-controls="responseOutput" aria-selected="false" tabindex="-1">Tests</button>
         </nav>
-        <pre id="responseOutput" tabindex="0">Send a request to see its response.</pre>
+        <div id="responseOutput" tabindex="0" role="tabpanel" aria-labelledby="response-tab-Body">Send a request to see its response.</div>
+      </section>
+      <section class="compare-pane" id="comparePane" aria-label="Compare response" hidden>
+        <div class="response-summary">
+          <select id="compareSource" aria-label="Compare with"></select>
+          <span id="compareStatus" hidden></span>
+          <span id="compareMeta"></span>
+          <span class="response-actions">
+            <button id="comparePin" type="button" title="Keep a snapshot of the current response to compare after the next send"><span data-icon="pin"></span>Pin current</button>
+            <button id="compareClose" type="button" class="icon-btn" aria-label="Close compare"><span data-icon="x"></span></button>
+          </span>
+        </div>
+        <nav class="pane-tabs" id="compareViews" role="tablist" aria-label="Compare views">
+          <button data-view="Body" role="tab" aria-selected="true">Body</button>
+          <button data-view="Table" role="tab" aria-selected="false">Table</button>
+          <button data-view="Headers" role="tab" aria-selected="false">Headers</button>
+        </nav>
+        <div class="diff-bar">
+          <button id="compareDiff" type="button" aria-pressed="false" title="Align both bodies and mark changed lines">Highlight differences</button>
+          <span id="compareDiffInfo" aria-live="polite"></span>
+          <button id="comparePrev" type="button" disabled aria-label="Previous change">↑</button>
+          <button id="compareNext" type="button" disabled aria-label="Next change">↓</button>
+        </div>
+        <div id="compareOutput" class="compare-output" tabindex="0" aria-label="Compared response"></div>
       </section>
     </div>
   </div>
 </div>
-<footer><span>Local workspace</span><span id="status" role="status">Saved requests live in .pmlite</span></footer>
+<footer><span id="footerEnv">No environment</span><span id="status" role="status">Saved requests live in .pmlite</span><span id="footerState"></span></footer>
 <dialog id="searchDialog" aria-labelledby="searchTitle">
   <h2 id="searchTitle">Command palette</h2>
   <input id="searchInput" type="search" placeholder="Search requests, environments, or commands" aria-label="Search commands" role="combobox" aria-controls="searchResults" aria-expanded="false" autocomplete="off">
   <p class="palette-hint"><kbd>@</kbd> environments <kbd>&gt;</kbd> commands <kbd>↑ ↓</kbd> navigate <kbd>↵</kbd> select</p>
   <div id="searchResults" role="listbox" aria-label="Matches"></div>
-  <button id="closeSearch">Close</button>
+  <div class="dialog-actions"><button id="closeSearch">Close <kbd>Esc</kbd></button></div>
 </dialog>
-<dialog id="curlDialog" aria-label="cURL"><h3>cURL · Bash</h3><textarea aria-label="cURL command"></textarea><p role=alert></p><button id=cancel>Close</button> <button id=apply>Import</button></dialog>
+<dialog id="settingsDialog" aria-label="Settings"><h2>Settings</h2>
+  <label class="setting-row">Theme <select id="settingsTheme"><option value="system">System</option><option value="dark">Dark</option><option value="light">Light</option></select></label>
+  <div class="setting-row">Saved drafts <button id="clearDrafts" type="button">Clear drafts</button></div>
+  <p class="empty-hint">Drafts are unsaved tabs that reopen after a reload. History is kept for the session only.</p>
+  <div class="dialog-actions"><button id="settingsClose" class="primary" type="button">Done</button></div></dialog>
+<dialog id="curlDialog" aria-label="cURL"><h2>cURL · Bash</h2><textarea aria-label="cURL command"></textarea><p role=alert></p><div class="dialog-actions"><button id=cancel>Close</button><button id=apply class=primary>Import</button></div></dialog>
 <dialog id="settings" aria-labelledby="environmentTitle">
   <h2 id="environmentTitle">Environments</h2>
   <div class="env-manager">
     <aside class="env-list" aria-label="Environment list">
       <div id="environmentList"></div>
-      <button id="newEnvironment" type="button">＋ Environment</button>
+      <button id="newEnvironment" type="button" class="with-icon"><span data-icon="plus"></span>Environment</button>
     </aside>
     <section aria-label="Environment variables">
       <p id="environmentEmpty" class="empty">Create an environment to add variables.</p>
       <div id="environmentFields" hidden>
         <label class="dialog-field"><span>Environment name</span><input id="environmentName" autocomplete="off"></label>
-        <div class="env-variable-header"><strong>Variables</strong><button id="revealVariables" type="button" aria-pressed="false">Show values</button></div>
+        <div class="env-variable-header"><strong>Variables</strong><input id="environmentFilter" type="search" placeholder="Filter variables…" aria-label="Filter variables" autocomplete="off"><button id="revealVariables" type="button" aria-pressed="false">Show values</button></div>
         <div id="environmentRows" aria-label="Variables"></div>
-        <button id="newVariable" type="button">＋ Variable</button>
+        <button id="newVariable" type="button" class="with-icon"><span data-icon="plus"></span>Variable</button>
         <div class="env-actions">
           <button id="duplicateEnvironment" type="button">Duplicate</button>
           <button id="deleteEnvironment" class="danger" type="button">Delete…</button>
@@ -106,23 +152,19 @@
   </div>
   <p class="env-note">Use <code>{{name}}</code> in requests. Values are stored locally in plaintext.</p>
   <p id="problem" role="alert"></p>
+  <button id="environmentUndo" type="button" hidden>Undo</button>
   <div class="dialog-actions"><button id="back" type="button">Cancel</button><button id="commit" class="primary" type="button">Save environments</button></div>
 </dialog>
 <dialog id=importer aria-labelledby=importTitle>
 <h2 id=importTitle>Import from Postman</h2>
 <p>Choose a Collection v2.1 or Environment export, or paste its JSON below.</p>
+<div id=importDrop class=dropzone tabindex=0 aria-label="Drop a Postman JSON file here, or press Enter to choose a file">Drop a Postman JSON file here, or press Enter to choose a file</div>
 <input type=file accept=".json,application/json" id=file aria-label="Postman export">
 <textarea id=pasted placeholder="Paste Postman JSON" aria-label="Paste Postman JSON"></textarea>
-<pre id=summary aria-live=polite></pre>
+<div id=summary aria-live=polite></div>
 <p>Review requests for secrets before committing collections.json. Variables are stored locally in plaintext. Scripts never run.</p>
-<button id=dismiss>Cancel</button> <button id=preview>Preview</button> <button class=active id=confirmImport disabled>Import</button>
-</dialog>
-<dialog id=question aria-labelledby=questionText>
-<form id="questionForm">
-<h2 id=questionText></h2>
-<input id=answer aria-labelledby=questionText>
-<div class="dialog-actions"><button id="cancelQuestion" type="button">Cancel</button><button class="primary" type="submit">OK</button></div>
-</form>
+<p>Import is enabled after Preview, so you can review requests and warnings first.</p>
+<div class="dialog-actions"><button id=dismiss>Cancel</button><button id=preview>Preview</button><button class=active id=confirmImport disabled>Import</button></div>
 </dialog>
 <dialog id="collectionDialog" aria-labelledby="collectionTitle">
   <form id="collectionForm">
@@ -137,5 +179,11 @@
   </form>
 </dialog>
 <div id="popupMenu" role="menu" hidden></div>
+<dialog id="confirmDialog" aria-labelledby="confirmTitle">
+  <h2 id="confirmTitle">Confirm</h2>
+  <p id="confirmMessage"></p>
+  <div class="dialog-actions"><button id="confirmCancel" type="button">Cancel</button><button id="confirmOk" class="primary" type="button">OK</button></div>
+</dialog>
+<div id="toasts"></div>
 </body>
 </html>

@@ -4,10 +4,18 @@ import {renderTests} from './test-editor.mjs'
 import {createEnvironmentEditor,variableToken} from './environment-editor.mjs'
 import {openMenu} from './menu.mjs'
 import {collectionOptions,containsItem,duplicateItem,moveItem,replaceItem} from './collections.mjs'
-import {readResponse,responseView} from './response.mjs'
-import {blank,parse,sync,query,build,curl} from './request.mjs'
+import {readResponse,responseView as drawResponse,formatDuration} from './response.mjs'
+import {createCompare} from './compare.mjs'
+import {icon} from './icons.mjs'
+import {blank,parse,sync,query,build,curl,substitutedJsonText} from './request.mjs'
 import {resolve,previewPostman} from "./workspace.mjs"
 const $=s=>document.querySelector(s),main=$('main'),url=$('#url'),dialog=$('#curlDialog'),box=$('#curlDialog textarea')
+for(const el of document.querySelectorAll('[data-icon]'))el.innerHTML=icon(el.dataset.icon,Number(el.dataset.iconSize)||16)
+function withIcon(el,name,size){
+  el.insertAdjacentHTML('afterbegin',icon(name,size))
+  el.classList.add('with-icon')
+  return el
+}
 let r=blank(),tab='Params'
 function element(parent,tag,text=''){
   const e=document.createElement(tag)
@@ -28,8 +36,10 @@ function field(parent,obj,key,label,change=()=>{},type='text'){
   e.type=type
   e.placeholder=label
   e.setAttribute('aria-label',label)
+  e.spellcheck=false
+  e.autocomplete='off'
   e.value=obj[key]
-  e.oninput=()=>{obj[key]=e.value;change()}
+  e.oninput=()=>{obj[key]=e.value;change();scheduleStateRefresh()}
   const picker=element(wrapper,'button','{ }')
   picker.className='field-variable'
   attachVariablePicker(picker,e,label)
@@ -40,6 +50,13 @@ function table(name){
   function update(){if(name==='params'){r.queryFromParams=true;url.value=r.url=query(r.url,list);paintUrl()}}
   const tableRows=element(main,'div')
   tableRows.className='table-rows'
+  const header=element(tableRows,'div')
+  header.className='row-header'
+  header.setAttribute('aria-hidden','true')
+  element(header,'span','On')
+  element(header,'span','Key')
+  element(header,'span','Value')
+  element(header,'span','')
   function row(item){
     const line=element(tableRows,'div')
     line.className='row'
@@ -48,27 +65,109 @@ function table(name){
     check.setAttribute('aria-label','Enabled')
     check.checked=item.on
     const edit=update
-    check.onchange=()=>{item.on=check.checked;edit()}
+    check.onchange=()=>{item.on=check.checked;edit();drawTabs();refreshTabBadges()}
     const key=field(line,item,'key','Key',edit)
     field(line,item,'value','Value',edit)
     const remove=element(line,'button','×')
-    remove.setAttribute('aria-label','Remove row')
+    remove.setAttribute('aria-label','Remove '+(item.key||'row'))
     remove.onclick=()=>{
-      list.splice(list.indexOf(item),1)
-      line.remove();update()
+      const index=list.indexOf(item)
+      list.splice(index,1)
+      line.remove();update();drawTabs();refreshTabBadges()
       $('#addRow').focus()
+      toast('Removed '+(item.key||'row'),'info','Undo',()=>{
+        list.splice(Math.min(index,list.length),0,item)
+        render()
+      })
     }
     return key
   }
   list.forEach(row)
+  if(!list.length){const hint=element(main,'p');hint.className='empty-hint';hint.textContent=({params:'No query parameters yet. Add one here, or type ?key=value in the URL.',headers:'No headers yet. Add one, for example Accept: application/json.',form:'No form fields yet.'})[name]||''}
   const toolbar=element(main,'div')
   toolbar.className='table-toolbar'
   const add=button(toolbar,'＋ Add '+({params:'parameter',headers:'header',form:'field'})[name],()=>{
     const item={key:'',value:'',on:true}
+    main.querySelector('.empty-hint')?.remove()
     list.push(item)
     row(item).focus()
   })
   add.id='addRow'
+}
+function tabCountsFor(){
+  return {
+    Params:r.params.filter(p=>p.on&&p.key).length,
+    Headers:r.headers.filter(h=>h.on&&h.key).length,
+    Auth:r.auth!=='None'?'●':'',
+    Body:r.type==='None'?'':r.type==='Form'?r.form.filter(f=>f.on&&f.key).length:(r.body?'●':''),
+    Tests:(r.assertions?.length||0)+(r.captures?.length||0)
+  }
+}
+function setTabBadge(b,t,count){
+  b.querySelector('.tab-badge')?.remove()
+  if(count!==''&&count!==0)element(b,'span',String(count)).className='tab-badge'
+  if(count&&count!=='●')b.setAttribute('aria-label',t+', '+count+' configured')
+  else if(count==='●')b.setAttribute('aria-label',t+' configured')
+  else b.removeAttribute('aria-label')
+}
+function refreshTabBadges(){
+  const counts=tabCountsFor()
+  for(const t of ['Params','Headers','Auth','Body','Tests']){
+    const b=document.getElementById('request-tab-'+t)
+    if(b)setTabBadge(b,t,counts[t])
+  }
+}
+let bodyEditorPromise=null,currentBodyEditor=null,currentBodyField=null
+let stateRefreshTimer=null,validateTimer=null
+function scheduleStateRefresh(){
+ if(stateRefreshTimer)return
+ stateRefreshTimer=setTimeout(()=>{stateRefreshTimer=null;drawTabs();refreshTabBadges()},200)
+}
+function scheduleValidateBody(){
+ clearTimeout(validateTimer)
+ validateTimer=setTimeout(validateBody,250)
+}
+function validateBody(){
+ const err=$('#bodyError')
+ if(!err)return
+ err.textContent=''
+ if(r.type!=='JSON'||!r.body.trim())return
+ try{JSON.parse(substitutedJsonText(r.body,effectiveEnvironment()))}catch(e){err.textContent='Invalid JSON: '+e.message}
+}
+function formatBody(){
+ if(r.type!=='JSON')return
+ let parsed
+ try{parsed=JSON.parse(r.body)}catch(e){validateBody();toast('Cannot format JSON: '+e.message+(r.body.includes('{{')?' Variables must be inside strings (or substituted) to format.':''),'error');return}
+ const formatted=JSON.stringify(parsed,null,2)
+ const ed=currentBodyEditor
+ if(ed?.view&&ed.isConnected)ed.view.dispatch({changes:{from:0,to:ed.view.state.doc.length,insert:formatted}})
+ else if(currentBodyField){currentBodyField.value=formatted;currentBodyField.dispatchEvent(new Event('input',{bubbles:true}))}
+ validateBody()
+}
+async function upgradeBodyEditor(textarea,picker){
+ if(!textarea.isConnected||textarea.dataset.upgraded)return
+ textarea.dataset.upgraded='1'
+ currentBodyField=textarea
+ try{
+   bodyEditorPromise??=import('./code-editor.mjs')
+   await bodyEditorPromise
+   if(!textarea.isConnected)return
+   const ed=document.createElement('restman-script-editor')
+   ed.setAttribute('mode',r.type==='JSON'?'json':'raw')
+   ed.setAttribute('data-label','Request body')
+   ed.setAttribute('data-placeholder',r.type==='JSON'?'{\n  "key": "value"\n}':'Request body')
+   ed.setAttribute('data-maxlength',String(16*1024*1024))
+   ed.value=r.body
+   ed.onEdit=value=>{r.body=value;scheduleStateRefresh();scheduleValidateBody()}
+   ed.onFormat=()=>formatBody()
+   if(picker)ed.addEventListener('restman-insert-variable',()=>picker.click())
+   textarea.upgradedElement=ed
+   currentBodyEditor=ed
+   const hadFocus=document.activeElement===textarea
+   textarea.replaceWith(ed)
+   validateBody()
+   if(hadFocus)ed.view?.focus()
+ }catch{bodyEditorPromise=null;delete textarea.dataset.upgraded}
 }
 function render(){
   drawTabs()
@@ -78,50 +177,93 @@ function render(){
   $('#method').dataset.method=r.method
   drawTree()
   $('#requestTabs').replaceChildren()
+  const tabCounts=tabCountsFor()
   for(const t of ['Params','Headers','Auth','Body','Tests']){
     const b=element($('#requestTabs'),'button',t)
-    b.setAttribute('aria-pressed',t===tab)
-    b.onclick=()=>{tab=t;render()}
+    b.id='request-tab-'+t
+    b.setAttribute('role','tab')
+    b.setAttribute('aria-selected',String(t===tab))
+    b.setAttribute('aria-controls','requestPanel')
+    b.tabIndex=t===tab?0:-1
+    setTabBadge(b,t,tabCounts[t])
+    b.onclick=()=>{tab=t;render();document.getElementById('request-tab-'+t)?.focus()}
   }
+  main.setAttribute('aria-labelledby','request-tab-'+tab)
   main.replaceChildren()
   if(tab==='Tests'){renderTests(main,r,scriptAccess);return}
   if(tab==='Auth'){
     const line=element(main,'section')
+    const typeLabel=element(line,'span','Type');typeLabel.className='auth-label'
     select(element(line,'select'),'auth',['None','Bearer','Basic','API key'])
     if(r.auth==='None')return
-    if(r.auth!=='Bearer')field(line,r,'key',r.auth==='Basic'?'Username':'Key name')
-    field(line,r,'secret',r.auth==='Basic'?'Password':'Value',undefined,'password')
-    if(r.auth==='API key')select(element(line,'select'),'location',['Header','Query'])
+    const authLabel=text=>{const s=element(line,'span',text);s.className='auth-label';return s}
+    if(r.auth!=='Bearer'){authLabel(r.auth==='Basic'?'Username':'Key name');field(line,r,'key',r.auth==='Basic'?'Username':'Key name')}
+    authLabel(r.auth==='Basic'?'Password':r.auth==='Bearer'?'Token':'Value')
+    const secret=field(line,r,'secret',r.auth==='Basic'?'Password':'Value',undefined,'password')
+    const reveal=element(line,'button','Show')
+    reveal.className='secret-toggle'
+    reveal.type='button'
+    reveal.setAttribute('aria-label',(secret.type==='password'?'Show':'Hide')+' credential')
+    reveal.onclick=()=>{secret.type=secret.type==='password'?'text':'password';reveal.textContent=secret.type==='password'?'Show':'Hide';reveal.setAttribute('aria-label',(secret.type==='password'?'Show':'Hide')+' credential');secret.focus()}
+    if(r.auth==='API key'){authLabel('Location');select(element(line,'select'),'location',['Header','Query'])}
   }else if(tab==='Body'){
     select(element(element(main,'section'),'select'),'type',['None','JSON','Form','Raw'])
-    if(r.type==='Form'){element(main,'small','application/x-www-form-urlencoded');table('form')}
+    if(r.type==='None'){const hint=element(main,'p','This request has no body. Choose JSON, Form or Raw to add one.');hint.className='empty-hint'}
+    else if(r.type==='Form'){element(main,'small','application/x-www-form-urlencoded');table('form')}
     else if(r.type!=='None'){
       const tools=element(main,'div')
       tools.className='body-tools'
       const picker=element(tools,'button','{ } Insert variable')
+      if(r.type==='JSON'){
+        const format=element(tools,'button','Format JSON')
+        format.type='button'
+        format.onclick=()=>formatBody()
+      }
       const e=element(main,'textarea')
       e.setAttribute('aria-label','Request body')
+      e.spellcheck=false
       attachVariablePicker(picker,e,'request body',r.type==='JSON')
       e.value=r.body
-      e.oninput=()=>r.body=e.value
+      e.oninput=()=>{r.body=e.value;scheduleStateRefresh();scheduleValidateBody()}
+      const bodyError=element(main,'p')
+      bodyError.id='bodyError'
+      bodyError.className='body-error'
+      bodyError.setAttribute('role','alert')
+      currentBodyField=e
+      currentBodyEditor=null
+      validateBody()
+      upgradeBodyEditor(e,picker)
     }
   }else table(tab.toLowerCase())
 }
-url.oninput=()=>{sync(r,url.value);paintUrl();if(tab==="Params"){main.replaceChildren();table('params')}}
+url.oninput=()=>{sync(r,url.value);paintUrl();scheduleStateRefresh();if(tab==="Params"){main.replaceChildren();table('params')}}
 function load(s){
   const next=parse(s)
   openTab("Imported",next);tab=r.type==='None'?'Params':'Body'
   $('#error').textContent=''
   render()
+  toast('Imported cURL into a new tab')
 }
 url.onpaste=e=>{
   const s=e.clipboardData.getData('text')
-  if(/^\s*curl\s/.test(s)){e.preventDefault();try{load(s)}catch(err){$('#error').textContent=err.message}}
+  if(!/^\s*curl\s/.test(s))return
+  e.preventDefault()
+  try{load(s)}
+  catch(err){
+    $('#error').textContent=err.message
+    const start=url.selectionStart??url.value.length,end=url.selectionEnd??url.value.length
+    url.setRangeText(s,start,end,'end')
+    url.dispatchEvent(new Event('input',{bubbles:true}))
+    toast('That looked like cURL but could not be imported — pasted as text instead','error')
+  }
 }
 function show(exporting){
   try{
     box.value=exporting?curl(resolved()):''
     box.readOnly=exporting
+    box.placeholder=exporting?'':'Paste a cURL command, e.g.\ncurl https://api.example.com -H "Accept: application/json"'
+    dialog.querySelector('h2').textContent=exporting?'Export as cURL':'Import cURL'
+    dialog.setAttribute('aria-label',exporting?'Export as cURL':'Import cURL')
     $('dialog p').textContent=exporting?'Includes credentials. Review before sharing.':''
     $('#apply').textContent=exporting?'Copy':'Import'
     dialog.showModal();box.select()
@@ -138,6 +280,7 @@ $('#apply').onclick=async()=>{
         box.focus();box.select()
         if(!document.execCommand('copy'))throw Error('Press Command+C or Ctrl+C to copy the selected command.')
       }
+      toast('cURL copied — it includes resolved credentials','info')
     }
     else load(box.value)
     dialog.close()
@@ -148,43 +291,139 @@ function api(op,body=null,expectedRevision=null){
  if(!invoke)throw Error('Open RESTMan from its desktop executable.')
  return invoke('workspace',{op,body,expectedRevision})
 }
-$('#questionForm').onsubmit=event=>{event.preventDefault();$('#question').close('ok')}
-$('#cancelQuestion').onclick=()=>$('#question').close('cancel')
-function ask(message,initial){
- const dialog=$('#question'), input=$('#answer')
- $('#questionText').textContent=message
- input.hidden=initial===undefined
- input.value=initial??''
- dialog.returnValue=''
+function toast(message,kind='success',actionLabel,actionFn){
+ const wrap=$('#toasts')
+ if(!wrap)return
+ while(wrap.children.length>=3)wrap.firstElementChild.remove()
+ const el=element(wrap,'div',message)
+ el.className='toast toast-'+kind
+ el.setAttribute('role',kind==='error'?'alert':'status')
+ let dismissed=false
+ const dismiss=()=>{if(!dismissed){dismissed=true;el.remove()}}
+ if(actionLabel){
+   const action=element(el,'button',actionLabel)
+   action.type='button'
+   action.onclick=async()=>{dismiss();try{await actionFn?.()}catch(e){showError(e)}}
+ }
+ const close=element(el,'button','×')
+ close.type='button'
+ close.setAttribute('aria-label','Dismiss notification')
+ close.onclick=dismiss
+ setTimeout(dismiss,kind==='error'?8000:5000)
+}
+function confirmAction({title='Confirm',message='',confirmLabel='OK',danger=false}={}){
+ const confirmDialog=$('#confirmDialog'),ok=$('#confirmOk')
+ $('#confirmTitle').textContent=title
+ $('#confirmMessage').textContent=message
+ ok.textContent=confirmLabel
+ ok.classList.toggle('primary',!danger)
+ ok.classList.toggle('danger',danger)
+ confirmDialog.returnValue=''
  return new Promise(resolve=>{
-   dialog.addEventListener('close',()=>resolve(dialog.returnValue==='ok'?(input.hidden?true:input.value.trim()):null),{once:true})
-   dialog.showModal()
-   if(!input.hidden)input.select()
+   confirmDialog.addEventListener('close',()=>resolve(confirmDialog.returnValue==='ok'),{once:true})
+   confirmDialog.showModal()
+   ;(danger?$('#confirmCancel'):ok).focus()
  })
+}
+$('#confirmOk').onclick=()=>$('#confirmDialog').close('ok')
+$('#confirmCancel').onclick=()=>$('#confirmDialog').close('cancel')
+function ask(message,_initial,options={}){
+ return confirmAction({title:options.title||'Are you sure?',message,confirmLabel:options.confirmLabel||'OK',danger:!!options.danger})
 }
 let folders=[],envs={},recent=[],ready=false
 const env=$('#env'),tabs=[]
-let current
+let current,compare
 const chains=new ChainVariables()
 let scriptEnabled=false
 const scriptAccess={enabled:()=>scriptEnabled,set:value=>{scriptEnabled=value}}
 function effectiveEnvironment(scope=env.value){return chains.values(scope,envs[scope])}
+function saveDrafts(){ // unsaved scratch tabs survive a reload; tabs opened from a saved request are not kept
+ if(!ready)return
+ try{localStorage.setItem('restman.drafts',JSON.stringify({tabs:tabs.filter(t=>!t.source).map(t=>({name:t.name,r:t.r,response:t.response&&JSON.stringify(t.response).length<500000?t.response:null})),active:Math.max(0,tabs.filter(t=>!t.source).indexOf(current))}))}catch{}
+}
+function refreshFooter(){
+ const footerEnv=$('#footerEnv'),footerState=$('#footerState')
+ if(!footerEnv)return
+ footerEnv.textContent=env.value?('Environment: '+env.value):'No environment'
+ const dirty=tabs.filter(isDirtyTab).length
+ saveDrafts()
+ const captured=chains.capturedKeys(env.value).size
+ const parts=[]
+ if(dirty)parts.push(dirty+(dirty===1?' unsaved tab':' unsaved tabs'))
+ if(captured)parts.push(captured+' captured variable'+(captured===1?'':'s'))
+ footerState.textContent=parts.join(' · ')
+}
+if(/Mac/.test(navigator.platform))document.documentElement.classList.add('mac-overlay')
+let themeMode='system'
+function applyTheme(mode){
+ if(!['system','dark','light'].includes(mode))mode='system'
+ themeMode=mode
+ const root=document.documentElement
+ root.dataset.theme=mode==='system'?(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark'):mode
+ const names={system:'monitor',dark:'moon',light:'sun'}
+ const toggle=$('#themeToggle')
+ if(toggle){
+   toggle.querySelector('[data-icon]').innerHTML=icon(names[mode])
+   toggle.dataset.mode=mode
+   toggle.setAttribute('aria-label','Theme: '+mode+'. Activate to change theme.')
+   toggle.title='Theme: '+mode+' (click to change)'
+ }
+ try{localStorage.setItem('restman.theme',mode)}catch{}
+}
+matchMedia('(prefers-color-scheme: light)').addEventListener('change',()=>{if(themeMode==='system')applyTheme('system')})
+function cycleTheme(){applyTheme(themeMode==='system'?'dark':themeMode==='dark'?'light':'system')}
+function setSidebar(open){
+ document.querySelector('.workspace').classList.toggle('no-sidebar',!open)
+ $('#panelToggle').setAttribute('aria-pressed',String(open))
+ try{localStorage.setItem('restman.sidebar',open?'1':'0')}catch{}
+}
 function resolved(){return resolve(r,effectiveEnvironment())}
 function button(parent,label,fn){
  const b=element(parent,'button',label)
  b.onclick=async()=>{try{await fn()}catch(e){$('#error').textContent=(e.message??String(e))}}
  return b
 }
+function responseView(t){drawResponse(t);compare?.refresh()}
 function activate(t){
+ if(current&&current!==t){
+   current.view=tab
+   current.scroll={...(current.scroll||{}),[tab]:main.scrollTop,url:url.scrollLeft}
+   current.responseScroll=$('#responseOutput').scrollTop
+ }
+ clearResponseSearch()
  current=t;r=t.r;tab=t.view||'Params'
  responseView(t)
  $('#error').textContent=''
  render()
+ main.scrollTop=t.scroll?.[tab]||0
+ url.scrollLeft=t.scroll?.url||0
+ $('#responseOutput').scrollTop=t.responseScroll||0
 }
 function openTab(name,request=blank(),source=null){
  if(current)current.view=tab
  const t={name,r:structuredClone(request),source}
  tabs.push(t);activate(t)
+}
+function isDirtyTab(t){
+ return JSON.stringify(t.r)!==JSON.stringify(t.source?.request??blank())
+}
+function displayTabName(t){
+ if(t.source)return t.name
+ if(t.r.url){try{const u=new URL(t.r.url);const seg=u.pathname.split('/').filter(Boolean).pop();return (t.r.method||'GET')+' '+(seg||u.host)}catch{}}
+ return t.name
+}
+async function closeTab(t){
+ const index=tabs.indexOf(t)
+ if(isDirtyTab(t)&&!await ask('Discard unsaved changes to “'+displayTabName(t)+'”?',undefined,{title:'Discard unsaved changes',confirmLabel:'Discard changes',danger:true}))return
+ tabs.splice(index,1)
+ if(!tabs.length)openTab('Untitled')
+ else if(t===current)activate(tabs.at(-1))
+ else drawTabs()
+ toast('Tab closed: '+displayTabName(t),'info','Undo',()=>{
+   if(tabs.length===1&&tabs[0]!==t&&tabs[0].name==='Untitled'&&!tabs[0].source&&!isDirtyTab(tabs[0]))tabs.splice(0,1)
+   tabs.splice(Math.min(index,tabs.length),0,t)
+   activate(t)
+ })
 }
 function drawTabs(){
  const bar=$('#tabs')
@@ -192,19 +431,26 @@ function drawTabs(){
  for(const t of tabs){
   const group=element(bar,'div')
   group.className=t===current?'open-tab selected':'open-tab'
-  const b=button(group,t.name,()=>{if(current!==t){current.view=tab;activate(t)}})
+  const name=displayTabName(t),dirty=isDirtyTab(t)
+  const b=button(group,name,()=>{if(current!==t){current.view=tab;activate(t)}})
   b.setAttribute('aria-pressed',t===current)
-  button(group,'×',async()=>{
-   if(JSON.stringify(t.r)!==JSON.stringify(t.source?.request??blank())&&!await ask('Discard unsaved changes?'))return
-   tabs.splice(tabs.indexOf(t),1)
-   if(!tabs.length)openTab('Untitled')
-   else if(t===current)activate(tabs.at(-1))
-   else drawTabs()
-  }).title='Close '+t.name
+  b.setAttribute('aria-label',name+(dirty?', unsaved changes':''))
+  b.title=name
+  if(dirty){const dot=element(b,'span','●');dot.className='dirty-dot';dot.setAttribute('aria-hidden','true')}
+  const close=withIcon(button(group,'',async()=>{await closeTab(t)}),'x',12)
+  close.title='Close '+name
+  close.setAttribute('aria-label','Close '+name)
  }
- button(bar,'＋',()=>openTab('Untitled'))
- $('#update').disabled=!current?.source
+ const plus=withIcon(button(bar,'',()=>openTab('Untitled')),'plus',14)
+ plus.setAttribute('aria-label','New request')
+ plus.title='New request'
+ const update=$('#update')
+ update.disabled=!current?.source
+ update.classList.toggle('primary',!!current?.source&&isDirtyTab(current))
+ refreshFooter()
 }
+const historyLabel=new WeakMap()
+function historyPath(u){try{const x=new URL(u);return (x.pathname==='/'?x.host:x.pathname)+x.search}catch{return u}}
 function requestRow(parent,item,action){
  const b=button(parent,'',action)
  b.className='request-row'
@@ -212,7 +458,7 @@ function requestRow(parent,item,action){
  method.className='method'
  method.dataset.method=item.request.method
  element(b,'span',item.name).className='request-name'
- b.title=item.name
+ b.title=item.title||item.name
  if(current?.source===item)b.setAttribute('aria-current','true')
  return b
 }
@@ -225,7 +471,7 @@ function drawTree(){
  const el=$('#tree')
  const expanded=new Map([...el.querySelectorAll('details')].map(d=>[d.dataset.path,d.open]))
  el.replaceChildren()
- if(!folders.length)element(el,'p','No saved requests yet.').className='empty'
+ if(!folders.length)element(el,'p','No saved requests yet. Send a request, then use Save as… to keep it here.').className='empty'
 
  function actions(parent,item){
    const manage=element(parent,'button','⋯')
@@ -320,6 +566,7 @@ function saveTree(plan){
    folders=next
    commit?.()
    $('#status').textContent='Saved to .pmlite'
+    toast('Saved to .pmlite')
    drawTree()
    drawTabs()
  })
@@ -404,7 +651,7 @@ $('#collectionForm').onsubmit=event=>{
 async function deleteSavedItem(item){
  const kind=item.items?'collection':'request'
  const detail=item.items?.length?' and everything inside it':''
- if(!await ask('Delete '+kind+' “'+item.name+'”'+detail+'?'))return
+ if(!await ask('Delete '+kind+' “'+item.name+'”'+detail+'? This cannot be undone.',undefined,{title:'Delete '+kind,confirmLabel:'Delete',danger:true}))return
  await saveTree(items=>({
    next:editItem(items,item,null),
    commit:()=>{
@@ -426,7 +673,7 @@ function handler(id,fn){
 handler('#folder',()=>openCollectionDialog('new'))
 function checkSecrets(){
  const values=[r.secret,...r.headers.filter(h=>/authorization|cookie|api.key/i.test(h.key)).map(h=>h.value)]
- return !values.some(s=>s&&!s.includes('{{'))||ask('This saves plaintext credentials to collections.json. Continue?')
+ return !values.some(s=>s&&!s.includes('{{'))||ask('This saves plaintext credentials to collections.json. Continue?',undefined,{title:'Save plaintext credentials?',confirmLabel:'Save anyway',danger:true})
 }
 handler('#save',async()=>{if(await checkSecrets())openCollectionDialog('save')})
 handler('#update',async()=>{
@@ -443,10 +690,11 @@ function choices(value){
 function selectEnvironment(value){
  env.value=Object.hasOwn(envs,value)?value:''
  try{localStorage.setItem('restman.environment',env.value)}catch{}
+ refreshFooter()
 }
 env.onchange=()=>selectEnvironment(env.value)
 
-async function saveEnv(next,selected=env.value||Object.keys(next)[0]){
+async function saveEnv(next,selected=env.value||Object.keys(next)[0],announce=true){
  if(!ready)throw Error('Workspace unavailable')
  await api('prefs',JSON.stringify(next,null,2)+'\n')
  for(const name of Object.keys(envs)){
@@ -454,8 +702,9 @@ async function saveEnv(next,selected=env.value||Object.keys(next)[0]){
  }
  envs=next
  choices(selected)
+ if(announce)toast('Environments saved')
 }
-const openEnvironmentEditor=createEnvironmentEditor({save:saveEnv,ask})
+const openEnvironmentEditor=createEnvironmentEditor({save:saveEnv,ask,toast})
 function manageEnvironments(addVariable=false){
  if(!ready)throw Error('Wait for the workspace to load before editing environments.')
  openEnvironmentEditor(envs,env.value,addVariable)
@@ -466,22 +715,37 @@ function attachVariablePicker(trigger,field,label,json=false){
  trigger.setAttribute('aria-label','Insert variable in '+label)
  trigger.setAttribute('aria-haspopup','menu')
  trigger.setAttribute('aria-expanded','false')
+ trigger.title='Insert variable (Ctrl+Space in the field)'
  function show(){
-   const range=[field.selectionStart??field.value.length,field.selectionEnd??field.value.length]
+   const editorEl=field.upgradedElement
+   const view=editorEl?.view
+   const range=view
+     ?[view.state.selection.main.from,view.state.selection.main.to]
+     :[field.selectionStart??field.value.length,field.selectionEnd??field.value.length]
    const values=effectiveEnvironment()
-   const options=Object.keys(values).map(key=>({
+   const captured=chains.capturedKeys(env.value)
+   const variableOptions=Object.keys(values).map(key=>({
      label:'{{'+key+'}}',
+     meta:captured.has(key)?'captured':undefined,
      run:()=>{
+       if(view&&editorEl.isConnected){
+         const token=variableToken(key,view.state.doc.toString(),range[0],json)
+         view.dispatch({changes:{from:range[0],to:range[1],insert:token},selection:{anchor:range[0]+token.length}})
+         view.focus()
+         return
+       }
        if(!field.isConnected)return
        field.setRangeText(variableToken(key,field.value,range[0],json),...range,'end')
        field.dispatchEvent(new Event('input',{bubbles:true}))
        field.focus()
      }
    }))
-   const title=env.value?(options.length?env.value:'No variables in '+env.value):options.length?'Captured variables':'No environment selected'
-   options.push({label:'Add variable…',run:()=>manageEnvironments(true)})
-   options.push({label:'Manage environments…',run:()=>manageEnvironments()})
-   openMenu(trigger,options,{label:'Insert environment variable',title,onError:showError})
+   const baseTitle=env.value?(variableOptions.length?env.value:'No variables in '+env.value):variableOptions.length?'Captured variables':'No environment selected'
+   const title=baseTitle+(captured.size?' · '+captured.size+' captured':'')+' · Ctrl+Space inserts'
+   const options=[...variableOptions,
+     {label:'Add variable…',keepAlways:true,run:()=>manageEnvironments(true)},
+     {label:'Manage environments…',keepAlways:true,run:()=>manageEnvironments()}]
+   openMenu(trigger,options,{label:'Insert environment variable',title,onError:showError,filterable:variableOptions.length>3})
  }
  trigger.onclick=show
  field.addEventListener('keydown',event=>{
@@ -502,7 +766,9 @@ function preview(text){
  invalidate()
  try{
    pending=previewPostman(text,folders,envs)
-   summary.textContent=pending.summary
+   const list=document.createElement('ul')
+   for(const line of pending.summary.split('\n'))element(list,'li',line)
+   summary.replaceChildren(list)
    confirmImport.disabled=false
  }catch(err){summary.textContent=err.message}
 }
@@ -516,9 +782,9 @@ importer.oncancel=e=>{if(busy)e.preventDefault()}
 $('#dismiss').onclick=()=>importer.close()
 $('#pasted').oninput=()=>{invalidate();$('#file').value=''}
 $('#preview').onclick=()=>$('#file').files.length?readExport():preview($('#pasted').value)
-async function readExport(){
+async function readExport(droppedFile){
  invalidate()
- const file=$('#file').files[0],ticket=revision
+ const file=droppedFile||$('#file').files[0],ticket=revision
  if(!file)return
  $('#pasted').value=''
  if(file.size>16*1024*1024){summary.textContent='File exceeds 16 MiB.';return}
@@ -528,6 +794,22 @@ async function readExport(){
  }catch{if(ticket===revision)summary.textContent='Unable to read file.'}
 }
 $('#file').onchange=readExport
+const importDrop=$('#importDrop')
+for(const type of ['dragenter','dragover'])importer.addEventListener(type,event=>{event.preventDefault();importDrop.classList.add('dragging')})
+importer.addEventListener('dragleave',event=>{if(event.target===importDrop)importDrop.classList.remove('dragging')})
+importer.addEventListener('drop',event=>{
+ event.preventDefault()
+ importDrop.classList.remove('dragging')
+ if(busy)return
+ const file=event.dataTransfer?.files?.[0]
+ if(!file)return
+ try{$('#file').files=event.dataTransfer.files}catch{}
+ $('#pasted').value=''
+ readExport(file)
+})
+importDrop.addEventListener('keydown',event=>{
+ if(event.key==='Enter'||event.key===' '){event.preventDefault();$('#file').click()}
+})
 confirmImport.onclick=async()=>{
  if(!pending||busy)return
  const {folder,environment,variables}=pending
@@ -537,13 +819,13 @@ confirmImport.onclick=async()=>{
  controls.forEach(el=>el.disabled=true)
  try{
    await queue.catch(()=>{})
-   if(environment)await saveEnv({...envs,[environment]:variables})
+   if(environment)await saveEnv({...envs,[environment]:variables},undefined,false)
    if(folder){
      const next=[...folders,folder]
      try{await writeCollections(next)}
      catch(e){
        if(environment){
-         try{await saveEnv(previous,selected)}
+         try{await saveEnv(previous,selected,false)}
          catch{throw Error('Collection save failed. Check local.json for remaining imported variables.')}
        }
        throw e
@@ -554,9 +836,17 @@ confirmImport.onclick=async()=>{
    if(environment)selectEnvironment(environment)
    importer.close()
    $('#status').textContent='Imported '+(folder?.name??environment)
+    toast('Imported '+(folder?.name??environment))
  }catch(e){summary.textContent='Import failed. '+(e.message??String(e))}
- finally{busy=false;controls.forEach(el=>el.disabled=false)}
+ finally{busy=false;controls.forEach(el=>el.disabled=false);confirmImport.disabled=!pending}
 }
+let sendSequence=0
+handler('#cancelSend',async()=>{
+ const t=current
+ if(!t?.busy||!t.sendId)return
+ toast('Cancelling request…','info')
+ try{await invoke('cancel_request',{requestId:t.sendId})}catch{}
+})
 handler('#send',async()=>{
  const t=current
  if(t.busy)return
@@ -565,23 +855,39 @@ handler('#send',async()=>{
  const saveCaptures=chains.begin(scope,captureNames(copy))
  const request=build(resolve(copy,environment))
  const runScripts=scriptEnabled
- t.busy=true;t.testResults=[];responseView(t)
+ clearResponseSearch()
+ t.busy=true;t.testResults=[];t.response=null;t.responseError=null
+ t.sendId='req-'+Date.now()+'-'+(++sendSequence)
+ responseView(t)
  const start=performance.now()
+ const timer=setInterval(()=>{
+   if(t===current&&t.busy)$('#responseMeta').textContent=formatDuration(performance.now()-start)
+ },100)
  try{
-  const response=await invoke('send_request',{request})
+  const response=await invoke('send_request',{request,requestId:t.sendId})
   t.response=readResponse(response,Math.round(performance.now()-start))
   t.responseError=null
   const scriptRunner=runScripts?async(source,data)=>(await import('./script-runtime.mjs')).runJavaScript(source,data):undefined
   const {results,values}=await evaluate(copy,t.response,{runScript:scriptRunner})
   t.testResults=results
   saveCaptures(values)
+  refreshFooter()
   recent.unshift(copy);recent=recent.slice(0,50)
   $('#recent').replaceChildren()
-  for(const item of recent)requestRow($('#recent'),{name:item.url,request:item},()=>openTab('History',item))
- }catch(e){t.response=null;t.responseError=e.message??String(e)}
+  historyLabel.set(copy,(t.response?.status?.split(' ')[0]||'')+'\u2002'+historyPath(copy.url))
+  for(const item of recent)requestRow($('#recent'),{name:historyLabel.get(item)||item.url,title:item.url,request:item},()=>openTab('History',item))
+ }catch(e){
+  t.response=null
+  if(String(e.message??e).includes('CANCELLED')){
+    t.responseError='Request cancelled.'
+    toast('Request cancelled','info')
+  }else t.responseError=e.message??String(e)
+ }
  finally{
-  t.busy=false
+  clearInterval(timer)
+  t.busy=false;t.sendId=null
   if(t===current)responseView(t)
+  refreshFooter()
  }
 })
 function paintUrl(){
@@ -596,6 +902,121 @@ function paintUrl(){
 }
 url.addEventListener('scroll',()=>{$('#urlPreview').scrollLeft=url.scrollLeft})
 
+let findSnapshot=null,findHits=[],findIndex=0
+function restoreResponseMarks(){
+ const output=$('#responseOutput')
+ if(findSnapshot!==null){output.innerHTML=findSnapshot;findSnapshot=null}
+ findHits=[]
+}
+function clearResponseSearch(){
+ restoreResponseMarks()
+ const bar=$('#responseFind')
+ if(bar){bar.hidden=true;$('#responseFindInput').value='';$('#responseFindCount').textContent=''}
+}
+function openResponseFind(){
+ if(!current?.response)return
+ $('#responseFind').hidden=false
+ const input=$('#responseFindInput')
+ input.focus();input.select()
+}
+function markCurrentFind(){
+ for(const [i,hit] of findHits.entries())hit.classList.toggle('find-current',i===findIndex)
+ $('#responseFindCount').textContent=findHits.length?(findIndex+1)+' / '+findHits.length:'No results'
+ findHits[findIndex]?.scrollIntoView({block:'nearest'})
+}
+function applyResponseFind(){
+ const output=$('#responseOutput'),queryText=$('#responseFindInput').value
+ restoreResponseMarks()
+ $('#responseFindCount').textContent=''
+ if(!queryText||!current?.response)return
+ findSnapshot=output.innerHTML
+ const needle=queryText.toLowerCase()
+ const walker=document.createTreeWalker(output,NodeFilter.SHOW_TEXT)
+ const nodes=[]
+ while(walker.nextNode())nodes.push(walker.currentNode)
+ for(const node of nodes){
+   const text=node.nodeValue
+   if(!text.toLowerCase().includes(needle))continue
+   const frag=document.createDocumentFragment()
+   let pos=0,at=text.toLowerCase().indexOf(needle,pos)
+   while(at>=0){
+     if(at>pos)frag.append(text.slice(pos,at))
+     const mark=document.createElement('mark')
+     mark.className='find-hit'
+     mark.textContent=text.slice(at,at+queryText.length)
+     findHits.push(mark)
+     frag.append(mark)
+     pos=at+queryText.length
+     at=text.toLowerCase().indexOf(needle,pos)
+   }
+   if(pos<text.length)frag.append(text.slice(pos))
+   node.replaceWith(frag)
+ }
+ findIndex=0
+ markCurrentFind()
+}
+function stepResponseFind(direction){
+ if(!findHits.length){applyResponseFind();return}
+ findIndex=(findIndex+direction+findHits.length)%findHits.length
+ markCurrentFind()
+}
+async function copyText(text){
+ try{await navigator.clipboard.writeText(text)}
+ catch{
+   const area=document.createElement('textarea')
+   area.value=text
+   document.body.append(area)
+   area.select()
+   const ok=document.execCommand('copy')
+   area.remove()
+   if(!ok)throw Error('Copy failed. Select the text and press Command+C or Ctrl+C.')
+ }
+}
+handler('#copyResponse',async()=>{
+ if(!current?.response)return
+ const text=current.responseTab==='Headers'
+   ?[current.response.statusLine,...current.response.headers].join('\n')
+   :current.response.body
+ await copyText(text)
+ toast('Response copied')
+})
+handler('#saveResponse',async()=>{
+ if(!current?.response)return
+ const isJson=current.response.headers.some(line=>/^content-type:.*(?:\/|\+)json\b/i.test(line))
+ const slug=(displayTabName(current)||'response').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'response'
+ const filename=slug+(isJson?'.json':'.txt')
+ if(invoke){
+   try{
+     const path=await invoke('save_response',{filename,content:current.response.body})
+     toast('Saved response to '+path)
+   }catch(e){toast('Could not save response: '+(e.message??String(e)),'error')}
+   return
+ }
+ const blob=new Blob([current.response.body],{type:isJson?'application/json':'text/plain'})
+ const link=document.createElement('a')
+ link.href=URL.createObjectURL(blob)
+ link.download=filename
+ document.body.append(link)
+ link.click()
+ link.remove()
+ setTimeout(()=>URL.revokeObjectURL(link.href),1000)
+ toast('Response saved to downloads')
+})
+handler('#findResponse',async()=>openResponseFind())
+$('#responseFindInput').addEventListener('input',applyResponseFind)
+$('#responseFindInput').addEventListener('keydown',event=>{
+ if(event.key==='Enter'){event.preventDefault();stepResponseFind(event.shiftKey?-1:1)}
+ else if(event.key==='Escape'){event.preventDefault();clearResponseSearch();$('#findResponse').focus()}
+})
+$('#responseFindNext').onclick=()=>stepResponseFind(1)
+$('#responseFindPrev').onclick=()=>stepResponseFind(-1)
+$('#responseFindClose').onclick=()=>{clearResponseSearch();$('#findResponse').focus()}
+document.addEventListener('keydown',event=>{
+ if(event.isComposing||!(event.metaKey||event.ctrlKey)||event.key.toLowerCase()!=='f')return
+ if(document.querySelector('dialog[open]')||event.target.closest?.('input,textarea,[contenteditable="true"]'))return
+ event.preventDefault()
+ openResponseFind()
+})
 handler('#newRequest',()=>{openTab('Untitled');url.focus()})
 function showLibrary(history){
  $('#collectionView').hidden=history
@@ -608,8 +1029,25 @@ function showLibrary(history){
 handler('#apiRail',()=>showLibrary(false))
 handler('#logRail',()=>showLibrary(true))
 for(const b of document.querySelectorAll('#responseTabs button')){
- b.onclick=()=>{current.responseTab=b.dataset.view;responseView(current)}
+ b.onclick=()=>{current.responseTab=b.dataset.view;clearResponseSearch();responseView(current)}
 }
+function tablistKeys(nav){
+ nav.addEventListener('keydown',event=>{
+  if(!['ArrowRight','ArrowLeft','Home','End'].includes(event.key))return
+  const buttons=[...nav.querySelectorAll('[role=tab]')]
+  const index=buttons.indexOf(document.activeElement)
+  if(index<0)return
+  event.preventDefault()
+  const next=event.key==='Home'?0:event.key==='End'?buttons.length-1:(index+(event.key==='ArrowRight'?1:-1)+buttons.length)%buttons.length
+  buttons[next].focus()
+  buttons[next].click()
+ })
+}
+compare=createCompare({getTabs:()=>tabs,getCurrent:()=>current,nameOf:displayTabName,toast,redrawMain:()=>current&&drawResponse(current)})
+$('#responseOutput').addEventListener('table-change',()=>clearResponseSearch())
+tablistKeys($('#requestTabs'));tablistKeys($('#responseTabs'))
+main.addEventListener('restman-state-change',scheduleStateRefresh)
+addEventListener('beforeunload',event=>{if(tabs.some(isDirtyTab)){event.preventDefault();event.returnValue=''}})
 const searchDialog=$('#searchDialog'),searchInput=$('#searchInput'),searchResults=$('#searchResults')
 const mac=/Mac|iPhone|iPad/.test(navigator.platform)
 const mod=mac?'⌘':'Ctrl+'
@@ -635,7 +1073,12 @@ function paletteCommands(){
    ['Send request',mod+'↵',()=>$('#send').click()],
    ['Save request',mod+'S',()=>saveFromKeyboard()],
    ['Manage environments','',()=>manageEnvironments()],
-   ['Clear captured variables','',()=>{chains.clear(env.value);$('#status').textContent='Captured variables cleared'}]
+   ['Compare responses side by side','',()=>compare.toggle()],
+ ['Settings…','⌘,',openSettings],
+   ['Toggle sidebar',mod+'B',()=>setSidebar(document.querySelector('.workspace').classList.contains('no-sidebar'))],
+   ['Cycle theme: '+themeMode,'',()=>cycleTheme()],
+   ['Copy response body','',()=>{$('#copyResponse').click()}],
+   ['Clear captured variables','',()=>{chains.clear(env.value);$('#status').textContent='Captured variables cleared';refreshFooter();toast('Captured variables cleared','info')}]
  ]
  entries.push(...commands.map(([label,meta,run])=>({group:'Command',label,meta,run})))
  return entries
@@ -700,7 +1143,10 @@ document.addEventListener('keydown',event=>{
  const key=event.key.toLowerCase()
  const action=key==='k'?()=>openPalette():key==='e'&&event.shiftKey?()=>openPalette('@'):
    key==='enter'?()=>$('#send').click():key==='l'?()=>url.focus():
-   key==='t'?()=>$('#newRequest').click():key==='s'?saveFromKeyboard:null
+   key==='t'?()=>$('#newRequest').click():key==='s'?saveFromKeyboard:
+   key==='b'?()=>setSidebar(document.querySelector('.workspace').classList.contains('no-sidebar')):
+   key==='w'?()=>{if(current)void closeTab(current)}:
+   /^[1-9]$/.test(key)?()=>{const t=tabs[Number(key)-1];if(t&&t!==current){current.view=tab;activate(t)}}:null
  if(action){event.preventDefault();action()}
 })
 const resize=$('#resize')
@@ -715,6 +1161,8 @@ resize.onpointerdown=event=>{
  resize.onpointermove=move=>sidebarWidth(width+move.clientX-start)
 }
 resize.onlostpointercapture=()=>{resize.onpointermove=null}
+resize.ondblclick=()=>sidebarWidth(240)
+resize.title='Drag to resize. Double-click to reset.'
 resize.onkeydown=event=>{
  if(!['ArrowLeft','ArrowRight'].includes(event.key))return
  event.preventDefault()
@@ -733,6 +1181,7 @@ paneResize.onpointerdown=event=>{
  paneResize.onpointermove=move=>setRequestShare(100*(move.clientX-bounds.x)/bounds.width)
 }
 paneResize.onlostpointercapture=()=>{paneResize.onpointermove=null}
+paneResize.ondblclick=()=>setRequestShare(50)
 paneResize.onkeydown=event=>{
  const direction={'ArrowLeft':-5,'ArrowRight':5}[event.key]
  if(!direction)return
@@ -740,7 +1189,23 @@ paneResize.onkeydown=event=>{
  setRequestShare(Number(paneResize.getAttribute('aria-valuenow'))+direction)
 }
 
-openTab('Untitled')
+const settings=$('#settingsDialog')
+function openSettings(){$('#settingsTheme').value=themeMode;settings.showModal()}
+$('#settingsTheme').onchange=ev=>applyTheme(ev.target.value)
+$('#clearDrafts').onclick=()=>{try{localStorage.removeItem('restman.drafts')}catch{};toast('Saved drafts cleared. Open tabs stay until you close them.','info')}
+$('#settingsClose').onclick=()=>settings.close()
+window.__TAURI__?.event?.listen('open-settings',openSettings)
+$('#themeToggle').onclick=()=>cycleTheme()
+$('#panelToggle').onclick=()=>setSidebar(document.querySelector('.workspace').classList.contains('no-sidebar'))
+try{applyTheme(localStorage.getItem('restman.theme')||'system')}catch{applyTheme('system')}
+try{setSidebar(localStorage.getItem('restman.sidebar')!=='0')}catch{setSidebar(true)}
+{
+ let saved=null
+ try{saved=JSON.parse(localStorage.getItem('restman.drafts'))}catch{}
+ const drafts=saved?.tabs?.filter(d=>d?.r&&typeof d.r==='object')??[]
+ if(drafts.length){for(const d of drafts){openTab(d.name||'Untitled',{...blank(),...d.r});if(d.response)tabs[tabs.length-1].response=d.response};activate(tabs[Math.min(saved.active||0,tabs.length-1)])}
+ else openTab('Untitled')
+}
 try{
  await loadCollections()
  const prefs=JSON.parse(await api('local'))

@@ -2,6 +2,12 @@
 
 RESTMan is a desktop API client with a Rust backend and a Tauri window.
 
+![Request and response](docs/screenshots/request-response.png)
+
+| Table view for JSON lists | Compare two responses |
+| --- | --- |
+| ![Response as a sortable table](docs/screenshots/response-table.png) | ![Side-by-side diff of two responses](docs/screenshots/compare-diff.png) |
+
 ## Build on macOS
 
 Install the Xcode Command Line Tools, Node.js 22+ and the stable Rust toolchain. From the repository root run:
@@ -27,8 +33,11 @@ Finder launches use the RESTMan application data directory. To open an existing 
 1. Paste a Bash cURL command in the URL field or click Import cURL. Inspect headers, auth and body before sending. The importer handles common DevTools flags and quoted strings. It rejects unsupported options, shell expressions and file input. Windows CMD quoting and ANSI-C strings are unsupported. Export includes resolved credentials.
 2. Edit query rows or the URL. Toggle rows to omit them. The Form option sends application/x-www-form-urlencoded. JSON bodies must parse after variable substitution.
 3. Open Env to add environments and edit their key/value rows. Select an environment in the top bar. Use the braces button in the URL, params, headers, auth, or body to insert a variable such as {{baseUrl}} or {{token}} at the cursor. Substitution is literal. Supply correctly escaped values for JSON strings and pre-encode reserved characters in URL variables. Form fields are encoded automatically.
-4. Save a named request in a collection or at the workspace root. Right-click a saved request or collection, or use its ellipsis button, to rename, move, duplicate, or delete it. Click a saved request, then Send. Save updates the original. The plus button creates a tab. Tabs and the last 50 successful exchanges' request templates stay in memory until reload.
+4. Save a named request in a collection or at the workspace root. Right-click a saved request or collection, or use its ellipsis button, to rename, move, duplicate, or delete it. Click a saved request, then Send. Save updates the original. The plus button creates a tab. Unsaved scratch tabs and their last response (up to 500 KB) reopen after a reload. Tabs opened from a saved request and the last 50 successful exchanges' request templates stay in memory only.
 5. Click Import Postman. Choose a Postman Collection v2.1 JSON or Environment JSON export. Alternatively paste the full JSON and click Preview. Check the list and warnings, then click Import. Existing names get numeric suffixes. Request values are saved as entered. Disabled environment variables are omitted. Collection variables become a separate environment. Only one environment is active at a time, so combine any required values in Environments. Path parameters with missing values become {{name}} placeholders. Requests with unsupported auth or body modes are skipped. Scripts are never executed.
+6. Read the response as Body, Table, Raw, Headers, Overview or Tests. Table appears for JSON. It shows an array of objects, or the main array inside an object such as `rows`, as a sortable grid with expandable nested values and 200-row paging.
+7. Click Compare to read a second response next to the current one. Pick another open tab (live) or pin a snapshot of the current response. Highlight differences marks changed, added and removed JSON keys, with ↑ and ↓ to jump between changes. Below 1600 px wide the request pane hides while comparing, and ⌘↵ still sends.
+8. Open Settings… from the RESTMan menu (⌘,) or the command palette to choose the theme and clear saved drafts.
 
 Import Postman accepts collection v2.1 JSON, nested folders, inherited supported auth, raw and URL-encoded bodies, headers and query rows. Collection variables become a local environment. Check warnings for skipped features. Scripts, multipart, advanced authorization, dynamic variables and multi-level variable resolution are outside this build.
 
@@ -50,7 +59,9 @@ Optional JavaScript is disabled by default. Enable it in the request’s Tests t
 test("Returns an order", () => response.status === 200 && Boolean(response.json?.order?.id))
 ```
 
-Use **⌘K** for the command palette. Type `@` to filter environments or `>` to filter actions. **⌘⇧E** opens the environment filter directly. **⌘L**, **⌘T**, **⌘S**, and **⌘Enter** focus the URL, open a new request, save, and send. On Windows and Linux use Ctrl.
+Use **⌘K** for the command palette. Type `@` to filter environments or `>` to filter actions. **⌘⇧E** opens the environment filter directly. **⌘L**, **⌘T**, **⌘S**, and **⌘Enter** focus the URL, open a new request, save, and send. **⌘W** closes the current tab, **⌘1**–**⌘9** jump to a tab, and **⌘B** toggles the sidebar. On Windows and Linux use Ctrl.
+
+The theme button in the top bar cycles system, dark, and light themes. While a request is in flight, **Cancel** aborts it and the elapsed time counts up in the response header. Responses can be copied, saved to a file, or searched in place (**Ctrl+F**). The JSON body editor highlights syntax, validates as you type, and formats with **Format JSON**; Raw bodies get the same editor without highlighting. Deleting a row, variable, environment, or tab offers Undo in a toast.
 
 ## Collection runner and CI
 

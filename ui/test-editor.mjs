@@ -14,7 +14,7 @@ function control(parent, label, options, value, change) {
   if (options) for (const [key,text] of options) input.add(new Option(text,key))
   else input.autocomplete='off'
   input.value=value??''
-  input.oninput=()=>change(input.value)
+  input.oninput=()=>{change(input.value);parent.dispatchEvent(new Event('restman-state-change',{bubbles:true}))}
   return input
 }
 
@@ -32,6 +32,7 @@ export function renderTests(parent,request,scriptAccess) {
     parent.replaceChildren()
     renderTests(parent,request,scriptAccess)
     if(focusLabel)parent.querySelector(focusLabel)?.focus()
+    parent.dispatchEvent(new Event('restman-state-change',{bubbles:true}))
   }
   const form = add(parent,'div')
   form.className='test-editor'
@@ -103,7 +104,7 @@ export function renderTests(parent,request,scriptAccess) {
   const enabled=add(label,'input')
   enabled.type='checkbox'
   enabled.checked=scriptAccess.enabled()
-  enabled.onchange=()=>scriptAccess.set(enabled.checked)
+  enabled.onchange=()=>{scriptAccess.set(enabled.checked);parent.dispatchEvent(new Event('restman-state-change',{bubbles:true}))}
   label.append(' Enable JavaScript for this session')
   const code=add(advanced,'textarea')
   code.setAttribute('aria-label','JavaScript tests')
@@ -111,7 +112,7 @@ export function renderTests(parent,request,scriptAccess) {
   code.maxLength=32_768
   code.placeholder='test("Has an item", response.json?.data?.length > 0)'
   code.value=request.testScript??''
-  code.oninput=()=>{request.testScript=code.value}
+  code.oninput=()=>{request.testScript=code.value;parent.dispatchEvent(new Event('restman-state-change',{bubbles:true}))}
   let upgrading=false
   async function upgrade(){
     if(!advanced.open||!code.isConnected||upgrading)return
@@ -121,7 +122,7 @@ export function renderTests(parent,request,scriptAccess) {
       if(!code.isConnected)return
       const editor=document.createElement('restman-script-editor')
       editor.value=code.value
-      editor.onEdit=value=>{request.testScript=value}
+      editor.onEdit=value=>{request.testScript=value;parent.dispatchEvent(new Event('restman-state-change',{bubbles:true}))}
       const hadFocus=document.activeElement===code
       code.replaceWith(editor)
       if(hadFocus)editor.view.focus()

@@ -162,3 +162,27 @@ export function curl(r){
   const {method,url,headers,body}=build(r)
   return ['curl -g -X',quote(method),quote(url),...headers.map(([k,v])=>'-H '+quote(k+': '+v)),...(body===null?[]:['--data-raw '+quote(body)])].join(' ')
 }
+// Replace {{variables}} so JSON.parse can validate the body that resolve() will send:
+// inside strings the (escaped) value or a placeholder is used; outside, the raw
+// value or null. Unknown variables never make otherwise-valid JSON fail here.
+export function substitutedJsonText(body,values){
+  let substituted='',inString=false,escaped=false
+  for(let i=0;i<body.length;){
+    if(body.startsWith('{{',i)){
+      const end=body.indexOf('}}',i+2)
+      if(end>0){
+        const key=body.slice(i+2,end).trim()
+        const has=Object.hasOwn(values,key)
+        const raw=has?String(values[key]??''):''
+        substituted+=inString?(has?raw.replace(/\\/g,'\\\\').replace(/"/g,'\\"').replace(/\n/g,'\\n'):'x'):(has?raw:'null')
+        i=end+2
+        continue
+      }
+    }
+    const c=body[i++]
+    substituted+=c
+    if(inString){if(escaped)escaped=false;else if(c==='\\')escaped=true;else if(c==='"')inString=false}
+    else if(c==='"')inString=true
+  }
+  return substituted
+}

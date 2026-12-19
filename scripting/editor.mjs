@@ -2,7 +2,7 @@ import {basicSetup} from 'codemirror'
 import {indentWithTab} from '@codemirror/commands'
 import {javascript} from '@codemirror/lang-javascript'
 import {HighlightStyle,indentUnit,syntaxHighlighting} from '@codemirror/language'
-import {Compartment,EditorState} from '@codemirror/state'
+import {Compartment,EditorState,Prec} from '@codemirror/state'
 import {EditorView,keymap,placeholder} from '@codemirror/view'
 import {tags} from '@lezer/highlight'
 
@@ -34,16 +34,25 @@ const theme=EditorView.theme({
 class ScriptEditor extends HTMLElement {
   connectedCallback(){
     if(this.view)return
+    const mode=this.getAttribute('mode')||'js'
+    const maxLength=Number(this.getAttribute('data-maxlength'))||32768
     const toolbar=document.createElement('div')
     toolbar.className='code-toolbar'
     const file=document.createElement('span')
     file.className='code-file'
-    file.textContent='tests.js'
+    file.textContent=this.getAttribute('data-filename')||(mode==='json'?'body.json':mode==='raw'?'body.txt':'tests.js')
     const wrap=document.createElement('button')
     wrap.type='button'
     wrap.textContent='Wrap'
     wrap.setAttribute('aria-pressed','false')
     toolbar.append(file,wrap)
+    if(mode==='json'){
+      const format=document.createElement('button')
+      format.type='button'
+      format.textContent='Format'
+      format.onclick=()=>this.onFormat?.()
+      toolbar.append(format)
+    }
     const editor=document.createElement('div')
     const status=document.createElement('div')
     status.className='code-status'
@@ -63,11 +72,12 @@ class ScriptEditor extends HTMLElement {
       doc:this.value??'',
       parent:editor,
       extensions:[
-        basicSetup,javascript(),theme,syntaxHighlighting(syntax),indentUnit.of('  '),keymap.of([indentWithTab]),
+        Prec.high(keymap.of([{key:'Ctrl-Space',run:view=>{view.dom.dispatchEvent(new CustomEvent('restman-insert-variable',{bubbles:true}));return true}}])),
+        basicSetup,...(mode==='raw'?[]:[javascript()]),theme,syntaxHighlighting(syntax),indentUnit.of('  '),keymap.of([indentWithTab]),
         wrapMode.of([]),
-        EditorView.contentAttributes.of({'aria-label':'JavaScript tests',spellcheck:'false'}),
-        placeholder('test("Has an item", response.json?.data?.length > 0)'),
-        EditorState.changeFilter.of(transaction=>!transaction.docChanged||transaction.newDoc.length<=32_768),
+        EditorView.contentAttributes.of({'aria-label':this.getAttribute('data-label')||'JavaScript tests',spellcheck:'false'}),
+        placeholder(this.getAttribute('data-placeholder')||(mode==='json'?'{\n  "key": "value"\n}':mode==='raw'?'':'test("Has an item", response.json?.data?.length > 0)')),
+        EditorState.changeFilter.of(transaction=>!transaction.docChanged||transaction.newDoc.length<=maxLength),
         EditorView.updateListener.of(update=>{
           if(update.selectionSet||update.docChanged)cursor(update.state)
           if(update.docChanged)this.onEdit?.(update.state.doc.toString())

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
-import {blank as blankRequest,parse,build,curl,query,sync} from './ui/request.mjs'
+import {blank as blankRequest,parse,build,curl,query,sync,substitutedJsonText} from './ui/request.mjs'
+import {ChainVariables} from './ui/chain.mjs'
+import {formatDuration,formatSize} from './ui/response.mjs'
 for(const s of [
   "curl https://example.org",
   "curl 'https://example.org/?q=x&q=y' -H 'X: a' -H 'X: b' -b 'a=b' --compressed",
@@ -164,4 +166,54 @@ test('variable picker inserts a template and handles quoted JSON strings',()=>{
  assert.equal(variableToken('baseUrl','/users',0),'{{baseUrl}}')
  assert.equal(variableToken('token','{"token":}',9,true),'"{{token}}"')
  assert.equal(variableToken('token','{"token":""}',10,true),'{{token}}')
+})
+test('environment map skips fully blank rows',()=>{
+ assert.deepEqual(toEnvironmentMap([{name:'Stage',rows:[{key:'',value:''},{key:'  ',value:'  '},{key:'port',value:'3200'}]}]),{Stage:{port:'3200'}})
+ assert.throws(()=>toEnvironmentMap([{name:'Stage',rows:[{key:'',value:'orphan'}]}]),/variable name/)
+})
+test('captured keys only includes captures with values',()=>{
+ const chains=new ChainVariables()
+ const save=chains.begin('Staging',['token','pending'])
+ assert.deepEqual([...chains.capturedKeys('Staging')],[])
+ save({token:'abc'})
+ assert.deepEqual([...chains.capturedKeys('Staging')],['token'])
+ chains.clear('Staging')
+ assert.deepEqual([...chains.capturedKeys('Staging')],[])
+})
+test('duration and size formatting',()=>{
+ assert.equal(formatDuration(0),'0 ms')
+ assert.equal(formatDuration(999),'999 ms')
+ assert.equal(formatDuration(1000),'1.0 s')
+ assert.equal(formatDuration(1530),'1.5 s')
+ assert.equal(formatSize(512),'512 B')
+ assert.equal(formatSize(2048),'2.0 KB')
+ assert.equal(formatSize(2*1024*1024),'2.0 MB')
+})
+test('substituted JSON text keeps variables parseable',()=>{
+ const values={token:'a"b',count:'3',name:'Ada'}
+ assert.deepEqual(JSON.parse(substitutedJsonText('{"token":"{{token}}","count":{{count}},"who":"{{name}}"}',values)),{token:'a"b',count:3,who:'Ada'})
+ assert.deepEqual(JSON.parse(substitutedJsonText('{"x":"{{missing}}","y":{{missing}}}',values)),{x:'x',y:null})
+ assert.throws(()=>JSON.parse(substitutedJsonText('{"x":}',values)))
+ assert.equal(substitutedJsonText('{"x":"{{unclosed"}',values),'{"x":"{{unclosed"}')
+})
+
+test('diffRows aligns changed, added and removed lines', async () => {
+  const {diffRows} = await import('./ui/diff.mjs')
+  assert.deepEqual(diffRows(['a', 'b', 'c', 'd'], ['a', 'x', 'c', 'd', 'e']).map(row => row.type), ['same', 'chg', 'same', 'same', 'add'])
+  assert.deepEqual(diffRows(['a', 'b'], ['a']).map(row => row.type), ['same', 'del'])
+  assert.equal(diffRows(['a'], ['a']).length, 1)
+})
+
+test('diffRows pairs unrelated bodies side by side', async () => {
+  const {diffRows} = await import('./ui/diff.mjs')
+  const a = ['{', '"id": "aaaa1",', '"x": "left one",', '"y": "left two",', '}']
+  const b = ['{', '"id": "bbbb2",', '"q": "right one",', '"r": "right two",', '"s": "right three",', '}']
+  const rows = diffRows(a, b)
+  assert.deepEqual(rows.map(row => row.type), ['same', 'chg', 'chg', 'chg', 'add', 'same'])
+})
+
+test('diffRows pairs a changed value with its key and ignores trailing commas', async () => {
+  const {diffRows} = await import('./ui/diff.mjs')
+  const rows = diffRows(['{', '"a": 1,', '"b": 2', '}'], ['{', '"a": 1', '"b": 3,', '"c": 4', '}'])
+  assert.deepEqual(rows.map(row => row.type), ['same', 'same', 'chg', 'add', 'same'])
 })

@@ -4,12 +4,14 @@
   --bg: #11141a;
   --editor-bg: #11141a;
   --panel: #151a23;
-  --chrome: #202735;
-  --surface: #242d3d;
+  --chrome: #1a212f;
+  --surface: #212b3d;
   --raised: #283346;
   --selected: #2c3d5b;
-  --border: #354057;
-  --border-strong: #526789;
+  --hover: #26344c;
+  --border-subtle: #2a384f;
+  --border: #6a7fa6;
+  --border-strong: #8aa0c8;
   --text: #edf1fa;
   --subtle: #bbc8df;
   --muted: #a3b0ca;
@@ -18,9 +20,15 @@
   --link: #a6c5fb;
   --brand-wordmark: #8ab4ff;
   --on-accent: #101826;
+  --on-danger: #2a0a10;
   --selection: #36527f;
   --selection-muted: #1c2c48;
   --backdrop: #080d1bc7;
+  --focus-ring: #81a9ff47;
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / .28);
+  --shadow-md: 0 4px 16px rgb(0 0 0 / .32), 0 1px 3px rgb(0 0 0 / .24);
+  --shadow-pop: 0 16px 40px rgb(0 0 0 / .45), 0 2px 8px rgb(0 0 0 / .3);
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23a3b0ca' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
 
   --green: #7ce6ac;
   --amber: #ffd38a;
@@ -30,12 +38,52 @@
   --syntax-string: #9debc0;
   --syntax-number: #ffd093;
 
-  --radius: 6px;
-  --radius-panel: 10px;
+  --radius: 8px;
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px;
+  --radius-panel: 12px;
   --sidebar: 240px;
   --mono: "JetBrains Mono", ui-monospace, monospace;
   font: 13px/1.5 Inter, system-ui, sans-serif;
   color: var(--text);
   background: var(--bg);
   accent-color: var(--accent);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f4f6fa;
+  --editor-bg: #ffffff;
+  --panel: #eef1f7;
+  --chrome: #e6ebf4;
+  --surface: #ffffff;
+  --raised: #e9eef7;
+  --selected: #d7e4f8;
+  --hover: #e6edf9;
+  --border-subtle: #dbe3f0;
+  --border: #8296b8;
+  --border-strong: #5f7599;
+  --text: #16213a;
+  --subtle: #33415e;
+  --muted: #4f607f;
+  --accent: #2f5fd0;
+  --accent-hover: #2553bd;
+  --link: #1d4cb8;
+  --brand-wordmark: #2f5fd0;
+  --on-accent: #ffffff;
+  --on-danger: #ffffff;
+  --selection: #b9d0f7;
+  --selection-muted: #dbe7fa;
+  --backdrop: #10182a59;
+  --focus-ring: #2f5fd02e;
+  --shadow-sm: 0 1px 2px rgb(22 33 58 / .07);
+  --shadow-md: 0 4px 16px rgb(22 33 58 / .1), 0 1px 3px rgb(22 33 58 / .06);
+  --shadow-pop: 0 16px 40px rgb(22 33 58 / .18), 0 2px 8px rgb(22 33 58 / .1);
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2364748f' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  --green: #0c7a43;
+  --amber: #9a5b00;
+  --red: #c01f3d;
+  --cyan: #0b6e8c;
+  --syntax-keyword: #5b4bd6;
+  --syntax-string: #0c7a43;
+  --syntax-number: #9a5b00;
 }
