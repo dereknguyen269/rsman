@@ -41,7 +41,7 @@ Finder launches use the rsman application data directory. To open an existing pr
 5. Click Import Postman. Choose a Postman Collection v2.1 JSON or Environment JSON export. Alternatively paste the full JSON and click Preview. Check the list and warnings, then click Import. Existing names get numeric suffixes. Request values are saved as entered. Disabled environment variables are omitted. Collection variables become a separate environment. Only one environment is active at a time, so combine any required values in Environments. Path parameters with missing values become {{name}} placeholders. Requests with unsupported auth or body modes are skipped. Scripts are never executed.
 6. Read the response as Body, Table, Raw, Headers, Overview or Tests. Table appears for JSON. It shows an array of objects, or the main array inside an object such as `rows`, as a sortable grid with expandable nested values and 200-row paging.
 7. Click Compare to read a second response next to the current one. Pick another open tab (live) or pin a snapshot of the current response. Highlight differences marks changed, added and removed JSON keys, with ↑ and ↓ to jump between changes. Below 1600 px wide the request pane hides while comparing, and ⌘↵ still sends.
-8. Open Settings… from the rsman menu (⌘,) or the command palette to choose the theme and clear saved drafts.
+8. Open Settings… from the rsman menu (⌘,) or the command palette to choose the theme, clear saved drafts, or install the `rsman-run` command.
 
 Import Postman accepts collection v2.1 JSON, nested folders, inherited supported auth, raw and URL-encoded bodies, headers and query rows. Collection variables become a local environment. Check warnings for skipped features. Scripts, multipart, advanced authorization, dynamic variables and multi-level variable resolution are outside this build.
 
@@ -73,9 +73,10 @@ Run saved requests in collection order with Node.js 22 or later. No rsman deskto
 
 ```sh
 node cli/rsman.mjs --workspace . --env Staging --collection 'API / Smoke' --junit report.xml
+# or: npm run rsman -- --workspace . --env Staging ...
 ```
 
-Or install the `rsman-0.2.1.tgz` build artifact locally and call `rsman-run` with the same options. In CI, `--env-file` accepts a flat JSON object of variable overrides, so secrets can be injected without committing `.pmlite/local.json`. Use `--allow-scripts` to run optional JavaScript tests. When running from source, build their runtime first with `npm ci` and `npm run build:script`.
+In the desktop app, open Settings and click **Install rsman-run** (writes a launcher to `~/.local/bin`, or `%LOCALAPPDATA%\rsman\bin` on Windows; add that folder to PATH if needed, and Node.js 22+ must be installed). Reopen the terminal, then run `rsman-run --help`. From source, run `npm run install:cli` once from the repo (needs Node 22+), then call `rsman-run`. You can also install the `rsman-0.2.1.tgz` build artifact and call `rsman-run` with the same options. In CI, `--env-file` accepts a flat JSON object of variable overrides, so secrets can be injected without committing `.pmlite/local.json`. Use `--allow-scripts` to run optional JavaScript tests. When running from source, build their runtime first with `npm ci` and `npm run build:script`.
 
 For AI agents and scripts, `--list --json` prints the saved requests (path, method, URL), and `--json` replaces the text output with one JSON document: `{ok, runs:[{path, ok, status, elapsed, results}]}`. Add `--include-body` for response headers and body; it is off by default because bodies can contain secrets. `--curl 'curl https://…'` sends one ad hoc request (checks and `--json` work the same, `--env` still resolves `{{vars}}`). Nothing needs the desktop UI.
 

@@ -234,6 +234,25 @@ async fn tool(candidates: &[&str], args: &[&str]) -> Option<(PathBuf, String)> {
 const K6: [&str; 4] = ["k6", "/opt/homebrew/bin/k6", "/usr/local/bin/k6", "C:\\Program Files\\k6\\k6.exe"];
 
 #[tauri::command]
+fn install_cli(app: tauri::AppHandle) -> Result<String, String> {
+    let root = app.path().resource_dir().map_err(message)?;
+    let script = root.join("cli").join("rsman.mjs");
+    if !script.exists() { return Err("CLI files are not bundled in this build (run from an installed app)".into()); }
+    let script = script.to_string_lossy().trim_start_matches(r"\\?\").to_string();
+    let home = |name: &str| std::env::var(name).map_err(|_| format!("{name} is not set"));
+    let (file, body) = if cfg!(windows) {
+        (PathBuf::from(home("LOCALAPPDATA")?).join("rsman").join("bin").join("rsman-run.cmd"), format!("@echo off\r\nnode \"{script}\" %*\r\n"))
+    } else {
+        (PathBuf::from(home("HOME")?).join(".local").join("bin").join("rsman-run"), format!("#!/bin/sh\nexec node '{}' \"$@\"\n", script.replace('\'', r"'\''")))
+    };
+    fs::create_dir_all(file.parent().unwrap()).map_err(message)?;
+    fs::write(&file, body).map_err(message)?;
+    #[cfg(unix)]
+    { use std::os::unix::fs::PermissionsExt; fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).map_err(message)?; }
+    Ok(file.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
 async fn k6_status() -> Option<String> {
     tool(&K6, &["version"]).await.map(|(_, version)| version)
 }
@@ -351,7 +370,7 @@ fn main() {
             app.manage(App { workspace: Workspace { root: workspace, lock: Mutex::new(()) }, client, inflight: Mutex::new(HashMap::new()) });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![workspace, send_request, cancel_request, save_response, k6_status, k6_install, k6_run])
+        .invoke_handler(tauri::generate_handler![workspace, send_request, cancel_request, save_response, k6_status, k6_install, k6_run, install_cli])
         .run(tauri::generate_context!())
         .expect("Failed to run rsman");
 }

@@ -7,6 +7,8 @@
   },
   "scripts": {
     "build:script": "node scripting/build.mjs",
+    "rsman": "node cli/rsman.mjs",
+    "install:cli": "npm run build:script && npm install -g .",
     "pretest": "npm run build:script",
     "test": "node --test test.mjs cli.test.mjs scripting.test.mjs",
     "prepack": "npm run build:script"

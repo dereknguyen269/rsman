@@ -3,10 +3,24 @@
   "productName": "rsman",
   "version": "0.2.1",
   "identifier": "com.dereknguyen.rsman",
-  "build": { "frontendDist": "../ui" },
+  "build": {
+    "frontendDist": "../ui"
+  },
   "app": {
     "withGlobalTauri": true,
-    "windows": [{ "label": "main", "title": "rsman", "titleBarStyle": "Overlay", "hiddenTitle": true, "width": 1120, "height": 760, "minWidth": 960, "minHeight": 600, "dragDropEnabled": false }],
+    "windows": [
+      {
+        "label": "main",
+        "title": "rsman",
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "width": 1120,
+        "height": 760,
+        "minWidth": 960,
+        "minHeight": 600,
+        "dragDropEnabled": false
+      }
+    ],
     "security": {
       "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'"
     }
@@ -14,6 +28,19 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "icon": ["icons/icon.png", "icons/icon.ico", "icons/icon.icns"]
+    "icon": [
+      "icons/icon.png",
+      "icons/icon.ico",
+      "icons/icon.icns"
+    ],
+    "resources": {
+      "../cli/rsman.mjs": "cli/rsman.mjs",
+      "../ui/request.mjs": "ui/request.mjs",
+      "../ui/workspace.mjs": "ui/workspace.mjs",
+      "../ui/checks.mjs": "ui/checks.mjs",
+      "../ui/response.mjs": "ui/response.mjs",
+      "../ui/chain.mjs": "ui/chain.mjs",
+      "../ui/script-runtime.mjs": "ui/script-runtime.mjs"
+    }
   }
 }

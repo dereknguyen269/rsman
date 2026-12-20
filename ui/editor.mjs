@@ -1269,6 +1269,7 @@ const settings=$('#settingsDialog')
 function openSettings(){$('#settingsTheme').value=themeMode;settings.showModal()}
 $('#settingsTheme').onchange=ev=>applyTheme(ev.target.value)
 $('#clearDrafts').onclick=()=>{try{localStorage.removeItem('rsman.drafts')}catch{};toast('Saved drafts cleared. Open tabs stay until you close them.','info')}
+$('#installCli').onclick=async()=>{try{const f=await window.__TAURI__.core.invoke('install_cli');$('#cliHint').textContent='Installed '+f+'. Make sure its folder is on your PATH.'}catch(e){toast('Install failed: '+(e.message??e),'error')}}
 $('#settingsClose').onclick=()=>settings.close()
 window.__TAURI__?.event?.listen('open-settings',openSettings)
 $('#themeToggle').onclick=()=>cycleTheme()
