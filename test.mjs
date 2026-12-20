@@ -153,6 +153,31 @@ test('duplicating a collection deep copies requests and avoids name collisions',
  assert.equal(next[0].items[1].name,'Demo copy 2')
  assert.notEqual(next[0].items[1].items[0].request,item.items[0].request)
 })
+import {flaggedItems,sortItems,withFlag} from './ui/collections.mjs'
+test('pinned items sort first and flagged items are found with their path',()=>{
+ const both={name:'Both',pinned:true,favorite:true,request:blankRequest()}
+ const fav={name:'Fav',favorite:true,items:[]}
+ const plain={name:'Plain',request:blankRequest()}
+ const inner={name:'Inner',pinned:true,request:blankRequest()}
+ const root=[plain,fav,both,{name:'Parent',items:[inner]}]
+ assert.deepEqual(sortItems(root).map(i=>i.name),['Both','Fav','Plain','Parent'])
+ assert.deepEqual(root.map(i=>i.name),['Plain','Fav','Both','Parent']) // stored order is untouched
+ assert.deepEqual(flaggedItems(root,'pinned').map(f=>f.label),['Both','Parent / Inner'])
+ assert.deepEqual(flaggedItems(root,'favorite').map(f=>f.label),['Fav','Both'])
+ assert.equal(withFlag(plain,'pinned',true).pinned,true)
+ assert.equal(withFlag(both,'pinned',false).pinned,undefined)
+ assert.equal('pinned' in withFlag(both,'pinned',false),false) // cleared means absent, not false
+ assert.equal(both.pinned,true) // original untouched
+})
+test('duplicating strips pinned and favorite flags from the copy',()=>{
+ const item={name:'Demo',pinned:true,favorite:true,items:[{name:'Request',favorite:true,request:blankRequest()}]}
+ const next=duplicateItem([item],item)
+ assert.equal(next[1].name,'Demo copy')
+ assert.equal(next[1].pinned,undefined)
+ assert.equal(next[1].favorite,undefined)
+ assert.equal(next[1].items[0].favorite,undefined)
+ assert.equal(item.pinned,true)
+})
 test('environment editing preserves values and rejects duplicates',()=>{
  const draft=[{name:' Stage ',rows:[{key:' port ',value:3200},{key:'empty',value:''},{key:'__proto__',value:'literal'}]}]
  const saved=toEnvironmentMap(draft)

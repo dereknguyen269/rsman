@@ -38,6 +38,32 @@ function siblingsOf(items, target) {
   return null
 }
 
+// `pinned` floats an item to the top of its sibling list; `favorite` collects
+// it in the sidebar Favorites section. Both live on the item as optional
+// booleans, so absent means neither and old collections.json files need no
+// migration. The key is deleted (not set false) when cleared, keeping files clean.
+export function withFlag(item, flag, on) {
+  const next = {...item}
+  if (on) next[flag] = true
+  else delete next[flag]
+  return next
+}
+
+export function sortItems(items) {
+  const rank = item => item.pinned ? 0 : item.favorite ? 1 : 2
+  return [...items].sort((a, b) => rank(a) - rank(b)) // Array.sort is stable: file order wins ties
+}
+
+export function flaggedItems(items, flag, path = []) {
+  const found = []
+  for (const item of items) {
+    const itemPath = [...path, item.name]
+    if (item[flag]) found.push({item, path: itemPath, label: itemPath.join(' / ')})
+    if (item.items) found.push(...flaggedItems(item.items, flag, itemPath))
+  }
+  return found
+}
+
 export function nextCopyName(name, names) {
   const used = new Set(names)
   const base = name + ' copy'
@@ -84,6 +110,12 @@ export function duplicateItem(items, target) {
   const siblings = siblingsOf(items, target)
   if (!siblings) throw Error('This item is no longer in the collection.')
   const copy = structuredClone(target)
+  // A duplicate is a new item, not a second entry in the Pinned/Favorites quick lists.
+  ;(function clearFlags(node) {
+    delete node.pinned
+    delete node.favorite
+    node.items?.forEach(clearFlags)
+  })(copy)
   copy.name = nextCopyName(target.name, siblings.map(item => item.name))
   // Inserting alongside the original keeps any open tab linked to the original object.
   const index = siblings.indexOf(target)

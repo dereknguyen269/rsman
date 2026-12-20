@@ -7,7 +7,7 @@ import {createGunzip, createInflate, createBrotliDecompress} from 'node:zlib'
 import {resolve as localPath, join} from 'node:path'
 import {parseArgs} from 'node:util'
 import {fileURLToPath} from 'node:url'
-import {build} from '../ui/request.mjs'
+import {build,parse} from '../ui/request.mjs'
 import {resolve as resolveRequest} from '../ui/workspace.mjs'
 import {captureNames, evaluate} from '../ui/checks.mjs'
 import {readResponse} from '../ui/response.mjs'
@@ -21,6 +21,10 @@ const help = `Usage: node cli/rsman.mjs [options]
   --env-file PATH    Flat JSON object of variable overrides
   --collection PATH  Run only the specified collection path, e.g. "API / Smoke"
   --junit PATH       Write a JUnit XML report
+  --json             Print one JSON document to stdout instead of text (for agents and scripts)
+  --include-body     With --json, include response status, headers and body (may contain secrets)
+  --curl 'CMD'       Send one ad hoc request from a cURL command instead of saved requests
+  --list             Print the matching saved requests (method, url, path) and exit; honors --json
   --allow-scripts    Run optional, isolated JavaScript tests in saved requests
   --help            Show this help
 `
@@ -127,14 +131,22 @@ export function junit(runs) {
 export async function run(args, output = console) {
   const {values: options} = parseArgs({args,options:{
     workspace:{type:'string'}, env:{type:'string'}, 'env-file':{type:'string'},
-    collection:{type:'string'}, junit:{type:'string'}, 'allow-scripts':{type:'boolean'},help:{type:'boolean'}
+    collection:{type:'string'}, junit:{type:'string'}, 'allow-scripts':{type:'boolean'},
+    json:{type:'boolean'}, curl:{type:'string'}, 'include-body':{type:'boolean'}, list:{type:'boolean'}, help:{type:'boolean'}
   }})
   if(options.help){output.log(help);return 0}
   const workspace = localPath(options.workspace ?? '.')
-  const entries = requests(await jsonFile(join(workspace,'.pmlite','collections.json')))
-  const prefix = options.collection?.split('/').map(part=>part.trim())
+  const entries = options.curl ? [{path:['curl'],request:parse(options.curl)}]
+    : requests(await jsonFile(join(workspace,'.pmlite','collections.json')))
+  const prefix = !options.curl && options.collection?.split('/').map(part=>part.trim())
   const selected = prefix ? entries.filter(({path})=>path.length>prefix.length&&prefix.every((part,i)=>path[i]===part)) : entries
   if (!selected.length) throw Error('No requests matched.')
+  if (options.list) {
+    const rows = selected.map(({path,request})=>({path:path.join(' / '),method:request.method,url:request.url}))
+    output.log(options.json ? JSON.stringify(rows,null,2) : rows.map(r=>r.method+' '+r.url+'  '+r.path).join('\n'))
+    return 0
+  }
+  const log = options.json ? ()=>{} : output.log.bind(output)
   let environment = {}
   if (options.env !== undefined) {
     const environments = await jsonFile(join(workspace,'.pmlite','local.json'),{})
@@ -157,6 +169,7 @@ export async function run(args, output = console) {
     try{
       const response = await send(build(resolveRequest(item.request,env)))
       run.elapsed = response.elapsed
+      run.response = response
       const {results,values} = await evaluate(item.request,response,{runScript})
       const code = Number(response.status.split(' ')[0])
       if (!(item.request.assertions??[]).some(check=>check.target==='status')) {
@@ -167,11 +180,16 @@ export async function run(args, output = console) {
     }catch(error){run.results.push({name:'Request',state:'fail',detail:error.message??String(error)})}
     runs.push(run)
     const failed = run.results.some(result=>result.state==='fail')
-    output.log((failed?'FAIL':'PASS')+' '+run.path.join(' / ')+' ('+run.elapsed+' ms)')
-    for(const result of run.results.filter(result=>result.state!=='pass'))output.log('  '+result.state.toUpperCase()+' '+result.name+': '+result.detail)
+    log((failed?'FAIL':'PASS')+' '+run.path.join(' / ')+' ('+run.elapsed+' ms)')
+    for(const result of run.results.filter(result=>result.state!=='pass'))log('  '+result.state.toUpperCase()+' '+result.name+': '+result.detail)
   }
+  const failures = runs.some(run=>run.results.some(result=>result.state==='fail'))
+  if(options.json)output.log(JSON.stringify({ok:!failures,runs:runs.map(run=>({
+    path:run.path.join(' / '),ok:!run.results.some(result=>result.state==='fail'),elapsed:run.elapsed,
+    ...(run.response&&{status:run.response.status}),results:run.results,
+    ...(options['include-body']&&run.response&&{headers:run.response.headers,body:run.response.body})}))},null,2))
   if(options.junit)await writeFile(localPath(options.junit),junit(runs),'utf8')
-  return runs.some(run=>run.results.some(result=>result.state==='fail')) ? 1 : 0
+  return failures ? 1 : 0
 }
 
 function isMain() {
@@ -181,5 +199,10 @@ function isMain() {
 
 if (isMain()) {
   try { process.exitCode = await run(process.argv.slice(2)) }
-  catch(error){console.error('rsman: '+(error.message??String(error)));process.exitCode=2}
+  catch(error){
+    const message = error.message??String(error)
+    // Agents parsing stdout still get JSON when setup fails.
+    if(process.argv.includes('--json'))console.log(JSON.stringify({ok:false,error:message}))
+    console.error('rsman: '+message);process.exitCode=2
+  }
 }

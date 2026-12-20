@@ -1,5 +1,6 @@
 import {TEMPLATES, k6Script, summarize, compareRuns, ms, pct} from './k6.mjs'
 import {icon} from './icons.mjs'
+import {resultPng} from './load-export.mjs'
 
 const KEY = 'rsman.loadRuns', MAX_RUNS = 30
 const $ = s => document.querySelector(s)
@@ -17,7 +18,7 @@ const number = input => input.value.trim() === '' ? null : +input.value
 // invoke: Tauri invoke; targets(): [{name,meta,request}] that can be picked (first one is preselected);
 // build(request): resolved {method,url,headers,body}. History keeps only unresolved name/method/url, so no secrets.
 export function createLoadTest({invoke, targets, build, envName}) {
-  const view = $('#loadView'), status = $('#loadStatus'), result = $('#loadResult')
+  const view = $('#loadView'), status = $('#loadStatus'), result = $('#loadResult'), running = $('#loadRunning'), runningDetail = $('#loadRunningDetail')
   let list = [], picked = new Set([0]), template = 'load', stages = structuredClone(TEMPLATES.load.stages), runId = null
 
   $('#loadP95').value = TEMPLATES.load.p95; $('#loadErr').value = 5
@@ -112,19 +113,58 @@ export function createLoadTest({invoke, targets, build, envName}) {
   }
   $('#loadAddStage').onclick = () => { stages.push({seconds: 10, target: stages.at(-1)?.target ?? 10}); template = 'custom'; drawSetup() }
 
+  let shown = null
+  // while a run is in flight the result pane shows a spinner instead of the empty hint or a stale result;
+  // hideRunning() puts back whichever was there if the run is stopped or fails
+  function showRunning() {
+    runningDetail.textContent = 'Results will appear here when it finishes.'
+    result.hidden = true; $('#loadEmpty').hidden = true; running.hidden = false
+  }
+  function hideRunning() {
+    running.hidden = true
+    result.hidden = !shown; $('#loadEmpty').hidden = !!shown
+  }
+  async function exportResult(kind) {
+    if (!shown) return
+    const {summary, meta} = shown, name = 'load-test-' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')
+    try {
+      let path = ''
+      if (kind === 'json') {
+        const text = JSON.stringify({exportedAt: new Date().toISOString(), requests: meta.requests, summary}, null, 2)
+        path = await save(name + '.json', text, new Blob([text], {type: 'application/json'}))
+      } else {
+        const blob = await resultPng(summary, meta, 'Load test · ' + (meta.requests.length > 1 ? meta.requests.length + ' requests' : meta.requests[0].name))
+        path = await save(name + '.png', '', blob, new Uint8Array(await blob.arrayBuffer()))
+      }
+      if (path) status.textContent = 'Saved ' + path
+    } catch (e) { status.textContent = 'Export failed: ' + (e.message ?? e) }
+  }
+  async function save(filename, content, blob, bytes) {
+    if (invoke) return invoke('save_response', {filename, content, bytes: bytes ? Array.from(bytes) : null})
+    const a = el('a', '', '', document.body); a.href = URL.createObjectURL(blob); a.download = filename; a.click(); a.remove()
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000); return 'to downloads'
+  }
   function stat(parent, name, value, tone = '') { const c = el('div', '', 'load-stat ' + tone, parent); el('strong', value, '', c); el('span', name, '', c) }
   function showResult(summary, meta) {
+    running.hidden = true
     result.replaceChildren(); result.hidden = false; $('#loadEmpty').hidden = true
+    shown = {summary, meta}
+    const bar = el('div', '', 'load-export', result)
+    for (const [label, kind] of [['Export JSON', 'json'], ['Export image', 'png']]) {
+      const b = el('button', label, 'with-icon', bar); b.type = 'button'; b.insertAdjacentHTML('afterbegin', icon('download', 14)); b.onclick = () => exportResult(kind)
+    }
     const head = el('div', '', 'load-verdict ' + summary.status, result)
-    el('strong', {pass: 'Looks healthy', warn: 'Some requests failed', fail: 'Needs attention'}[summary.status], '', head)
-    el('span', meta.requests.length > 1 ? `${meta.requests.length} requests in parallel` : `${meta.requests[0].method} ${meta.requests[0].url}`, '', head)
+    el('span', {pass: '✓', warn: '!', fail: '✕'}[summary.status], 'verdict-icon', head)
+    const info = el('div', '', 'verdict-text', head)
+    el('strong', {pass: 'Looks healthy', warn: 'Some requests failed', fail: 'Needs attention'}[summary.status], '', info)
+    el('small', meta.requests.length > 1 ? `${meta.requests.length} requests in parallel` : `${meta.requests[0].method} ${meta.requests[0].url}`, '', info)
     if (meta.previous) {
       const diff = compareRuns(meta.previous, summary), line = el('p', '', 'load-delta', result)
       line.append('vs previous run: ')
       if (!diff.length) line.append('about the same')
       diff.forEach((d, i) => { if (i) line.append(' · '); el('span', d.text, d.bad ? 'bad' : 'good', line) })
     }
-    const notes = el('ul', '', '', result); for (const n of summary.notes) el('li', n, '', notes)
+    const notes = el('ul', '', 'load-notes', result); for (const n of summary.notes) el('li', n, '', notes)
     const grid = el('div', '', 'load-stats', result), l = summary.latency
     stat(grid, 'requests', summary.requests.toLocaleString())
     stat(grid, 'per second', summary.rps.toFixed(1))
@@ -133,8 +173,8 @@ export function createLoadTest({invoke, targets, build, envName}) {
     stat(grid, 'slow (95th pct)', ms(l.p95))
     stat(grid, 'peak users', String(summary.vusMax))
     if (summary.rows.length) {
-      el('h3', 'By request', '', result)
-      const t = el('table', '', 'load-table', result), hr = el('tr', '', '', el('thead', '', '', t))
+      const card = el('section', '', 'load-card', result); el('h3', 'By request', '', card)
+      const t = el('table', '', 'load-table', card), hr = el('tr', '', '', el('thead', '', '', t))
       for (const h of ['Request', 'Requests', 'Per sec', 'Median', 'p95', 'Failed']) el('th', h, '', hr)
       const body = el('tbody', '', '', t)
       for (const x of summary.rows) {
@@ -143,10 +183,10 @@ export function createLoadTest({invoke, targets, build, envName}) {
         el('td', pct(x.failed), x.failed ? 'bad' : 'good', tr)
       }
     }
-    el('h3', summary.rows.length ? 'Response time (all requests)' : 'Response time', '', result)
-    const bars = el('div', '', 'load-bars', result), scale = Math.max(l.p95 * 1.25, l.med, 0.001) // so one outlier cannot flatten every other bar
+    const card = el('section', '', 'load-card', result); el('h3', summary.rows.length ? 'Response time (all requests)' : 'Response time', '', card)
+    const bars = el('div', '', 'load-bars', card), scale = Math.max(l.p95 * 1.25, l.med, 0.001) // so one outlier cannot flatten every other bar
     for (const [name, key, hint] of [['Fastest', 'min'], ['Average', 'avg'], ['Median', 'med', '50% of requests were faster'], ['90th pct', 'p90', '90% of requests were faster'], ['95th pct', 'p95', '95% of requests were faster'], ['Slowest', 'max']]) {
-      const row = el('div', '', 'load-bar', bars); row.title = hint ?? ''
+      const row = el('div', '', 'load-bar' + (key === 'p95' ? ' key' : ''), bars); row.title = hint ?? ''
       el('span', name, '', row)
       const track = el('div', '', 'track', row), fill = el('div', '', 'fill', track); fill.style.width = Math.min(100, Math.max(1, l[key] / (scale || 1) * 100)) + '%'; if (l[key] > scale) { fill.classList.add('over'); fill.title = 'Longer than the chart scale (striped bar is cut off)' }
       el('span', ms(l[key]), '', row)
@@ -201,12 +241,14 @@ export function createLoadTest({invoke, targets, build, envName}) {
     runId = 'k6-' + Date.now()
     const total = stages.reduce((n, s) => n + s.seconds, 0)
     state({text: 'Running. Stop ends it early and discards the result.', setup: true, stop: true})
+    showRunning()
     const bar = $('#loadProgress'), began = Date.now()
     bar.max = total; bar.hidden = false
     const tick = setInterval(() => {
       const t = (Date.now() - began) / 1000
       bar.value = Math.min(t, total)
       status.textContent = t < total ? `Running… ${Math.floor(t)} s of ${total} s. Stop ends it early and discards the result.` : 'Finishing… letting in-flight requests complete.'
+      runningDetail.textContent = t < total ? `${Math.floor(t)} s of ${total} s — results will appear here when it finishes.` : 'Finishing… letting in-flight requests complete.'
     }, 250)
     let text = ''
     try {
@@ -216,7 +258,7 @@ export function createLoadTest({invoke, targets, build, envName}) {
       saveRuns([{id: runId, at: Date.now(), ...meta, template, scenario, summary}, ...loadRuns()])
       showResult(summary, {...meta, previous}); text = 'Finished.'
     } catch (e) { text = String(e.message ?? e).includes('CANCELLED') ? 'Stopped.' : 'k6 failed: ' + (e.message ?? e) }
-    finally { clearInterval(tick); bar.hidden = true; runId = null; state({text, setup: true, run: true}); drawHistory() }
+    finally { clearInterval(tick); bar.hidden = true; runId = null; hideRunning(); state({text, setup: true, run: true}); drawHistory() }
   }
 
   return {

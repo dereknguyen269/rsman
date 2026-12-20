@@ -27,6 +27,8 @@
   <aside class="sidebar" aria-label="Request library">
     <div id="collectionView">
       <button id="newRequest" class="new-request with-icon"><span data-icon="plus"></span>New request</button>
+      <div id="pinnedSection" hidden><div class="sidebar-label">Pinned</div><div id="pinnedItems"></div></div>
+      <div id="favoritesSection" hidden><div class="sidebar-label">Favorites</div><div id="favoritesItems"></div></div>
       <div class="sidebar-label"><span>Collections</span><button id="folder" title="New collection" aria-label="New collection"><span data-icon="plus"></span></button></div>
       <button id="reloadCollections" hidden>Reload collections</button>
       <div id="tree"><p class="empty">No saved requests yet.</p></div>
@@ -35,7 +37,7 @@
       <div class="sidebar-label" title="History is kept in memory for this session only and is lost on reload">History (this session)</div>
       <div id="recent"><p class="empty">Send a request to start your history. It is kept for this session only.</p></div>
     </div>
-    <button id="postman" class="import-postman link-button">Import Postman collection…</button>
+    <button id="postman" class="import-postman with-icon"><span data-icon="download"></span>Import from Postman</button>
     <div id="resize" role="separator" aria-label="Collection sidebar width" aria-orientation="vertical" tabindex="0" aria-valuemin="160" aria-valuemax="360" aria-valuenow="240"></div>
   </aside>
   <div class="editors">
@@ -146,13 +148,17 @@
   </div>
   </div>
   <div class="load-output">
+    <div id="loadRunning" class="load-running" hidden>
+      <span class="load-spinner" aria-hidden="true"></span>
+      <div><strong>Running load test…</strong><small id="loadRunningDetail">Results will appear here when it finishes.</small></div>
+    </div>
     <p id="loadEmpty" class="empty">Run a test to see its results here.</p>
     <div id="loadResult" hidden></div>
     <details id="loadHistory" open hidden><summary>History</summary><div id="loadRuns"></div><button id="loadClear" type="button">Clear history</button></details>
   </div>
 </section>
 <section id="settings" class="env-view" aria-labelledby="environmentTitle" hidden>
-  <h2 id="environmentTitle">Environments</h2>
+  <header class="env-header"><div><h2 id="environmentTitle">Environments</h2><p class="env-note">Use <code>{{name}}</code> in requests. Values are stored locally in plaintext.</p></div><div class="env-save"><button id="back" type="button" title="Throw away unsaved changes">Discard changes</button><button id="commit" class="primary" type="button">Save environments</button></div></header>
   <div class="env-manager">
     <aside class="env-list" aria-label="Environment list">
       <div id="environmentList"></div>
@@ -177,10 +183,8 @@
     </section>
   </div>
   <p id="environmentMessage" role="status" class="env-note"></p>
-  <p class="env-note">Use <code>{{name}}</code> in requests. Values are stored locally in plaintext.</p>
   <p id="problem" role="alert"></p>
   <button id="environmentUndo" type="button" hidden>Undo</button>
-  <div class="dialog-actions"><button id="back" type="button" title="Throw away unsaved changes">Discard changes</button><button id="commit" class="primary" type="button">Save environments</button></div>
 </section>
 </div>
 <footer><span id="footerEnv">No environment</span><span id="status" role="status">Saved requests live in .pmlite</span><span id="footerState"></span></footer>
@@ -200,13 +204,12 @@
 <dialog id=importer aria-labelledby=importTitle>
 <h2 id=importTitle>Import from Postman</h2>
 <p>Choose a Collection v2.1 or Environment export, or paste its JSON below.</p>
-<div id=importDrop class=dropzone tabindex=0 aria-label="Drop a Postman JSON file here, or press Enter to choose a file">Drop a Postman JSON file here, or press Enter to choose a file</div>
-<input type=file accept=".json,application/json" id=file aria-label="Postman export">
-<textarea id=pasted placeholder="Paste Postman JSON" aria-label="Paste Postman JSON"></textarea>
+<button type=button id=importDrop class=dropzone aria-label="Choose a Postman JSON file, or drop one here"><span data-icon="download"></span><strong id=dropTitle>Choose a file or drop it here</strong><small>Postman Collection v2.1 or Environment · .json</small></button>
+<input type=file accept=".json,application/json" id=file hidden aria-label="Postman export">
+<textarea id=pasted placeholder="…or paste Postman JSON here" aria-label="Paste Postman JSON"></textarea>
 <div id=summary aria-live=polite></div>
-<p>Review requests for secrets before committing collections.json. Variables are stored locally in plaintext. Scripts never run.</p>
-<p>Import is enabled after Preview, so you can review requests and warnings first.</p>
-<div class="dialog-actions"><button id=dismiss>Cancel</button><button id=preview>Preview</button><button class=active id=confirmImport disabled>Import</button></div>
+<p class=empty-hint>Review requests for secrets before committing collections.json. Variables are stored locally in plaintext. Scripts never run.</p>
+<div class="dialog-actions"><button type=button id=dismiss>Cancel</button><button type=button id=preview>Preview</button><button type=button class=primary id=confirmImport disabled>Import</button></div>
 </dialog>
 <dialog id="collectionDialog" aria-labelledby="collectionTitle">
   <form id="collectionForm">

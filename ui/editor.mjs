@@ -3,7 +3,7 @@ import {ChainVariables} from './chain.mjs'
 import {renderTests} from './test-editor.mjs'
 import {createEnvironmentEditor,variableToken} from './environment-editor.mjs'
 import {openMenu} from './menu.mjs'
-import {collectionOptions,containsItem,duplicateItem,moveItem,replaceItem} from './collections.mjs'
+import {collectionOptions,containsItem,duplicateItem,flaggedItems,moveItem,replaceItem,sortItems,withFlag} from './collections.mjs'
 import {readResponse,responseView as drawResponse,formatDuration} from './response.mjs'
 import {createCompare} from './compare.mjs'
 import {icon} from './icons.mjs'
@@ -455,6 +455,14 @@ function drawTabs(){
 }
 const historyLabel=new WeakMap()
 function historyPath(u){try{const x=new URL(u);return (x.pathname==='/'?x.host:x.pathname)+x.search}catch{return u}}
+function flagIcons(parent,item){
+ if(!item.pinned&&!item.favorite)return
+ const flags=element(parent,'span')
+ flags.className='item-flags'
+ flags.setAttribute('aria-hidden','true')
+ if(item.pinned)flags.innerHTML+=icon('pin',12)
+ if(item.favorite)flags.innerHTML+=`<span class="flag-favorite">${icon('star',12)}</span>`
+}
 function requestRow(parent,item,action){
  const b=button(parent,'',action)
  b.className='request-row'
@@ -462,7 +470,9 @@ function requestRow(parent,item,action){
  method.className='method'
  method.dataset.method=item.request.method
  element(b,'span',item.name).className='request-name'
+ flagIcons(b,item)
  b.title=item.title||item.name
+ if(item.pinned||item.favorite)b.setAttribute('aria-label',item.name+(item.pinned?', pinned':'')+(item.favorite?', favorite':''))
  if(current?.source===item)b.setAttribute('aria-current','true')
  return b
 }
@@ -477,6 +487,36 @@ function drawTree(){
  el.replaceChildren()
  if(!folders.length)element(el,'p','No saved requests yet. Send a request, then use Save as… to keep it here.').className='empty'
 
+ function reveal(item,path){
+   for(const d of el.querySelectorAll('details')){
+     const p=JSON.parse(d.dataset.path)
+     if(p.length<=path.length&&p.every((name,i)=>name===path[i]))d.open=true
+   }
+   const wanted=JSON.stringify(path)
+   ;[...el.querySelectorAll('details')].find(d=>d.dataset.path===wanted)?.scrollIntoView({block:'nearest'})
+ }
+ function quickSection(sectionId,listId,flag){
+   const flagged=flaggedItems(folders,flag)
+   $(sectionId).hidden=!flagged.length
+   const list=$(listId)
+   list.replaceChildren()
+   for(const {item,path,label} of flagged){
+     const row=element(list,'div')
+     row.className='saved-request'
+     if(item.items){
+       const b=button(row,'',()=>reveal(item,path))
+       b.className='request-row'
+       element(b,'span',item.name).className='request-name wide'
+       b.title=label
+     }else{
+       requestRow(row,item,()=>openSaved(item)).title=label
+     }
+     actions(row,item)
+   }
+ }
+ quickSection('#pinnedSection','#pinnedItems','pinned')
+ quickSection('#favoritesSection','#favoritesItems','favorite')
+
  function actions(parent,item){
    const manage=element(parent,'button','⋯')
    manage.className='item-actions'
@@ -485,6 +525,8 @@ function drawTree(){
    manage.setAttribute('aria-expanded','false')
    const show=(origin,point)=>{
      const options=[
+       {label:item.pinned?'Unpin':'Pin',run:()=>toggleFlag(item,'pinned')},
+       {label:item.favorite?'Remove from Favorites':'Add to Favorites',run:()=>toggleFlag(item,'favorite')},
        {label:'Rename…',run:()=>openCollectionDialog('rename',item)},
        {label:'Move…',run:()=>openCollectionDialog('move',item)},
        {label:'Duplicate',run:()=>saveTree(items=>({next:duplicateItem(items,item)}))}
@@ -507,13 +549,14 @@ function drawTree(){
    }
  }
  function draw(list,parent,path=[]){
-  for(const item of list){
+  for(const item of sortItems(list)){
    if(item.items){
     const d=element(parent,'details')
     d.dataset.path=JSON.stringify([...path,item.name])
     d.open=expanded.get(d.dataset.path)??true
     const summary=element(d,'summary')
     element(summary,'span',item.name)
+    flagIcons(summary,item)
     actions(summary,item)
     draw(item.items,d,[...path,item.name])
    }else{
@@ -652,6 +695,10 @@ $('#collectionForm').onsubmit=event=>{
    commit:mode==='save'?()=>{sourceTab.source=created;sourceTab.name=name}:null
  }))
 }
+function toggleFlag(item,flag){
+ const replacement=withFlag(item,flag,!item[flag])
+ return saveTree(items=>({next:editItem(items,item,replacement),commit:()=>updateSource(item,replacement)}))
+}
 async function deleteSavedItem(item){
  const kind=item.items?'collection':'request'
  const detail=item.items?.length?' and everything inside it':''
@@ -782,15 +829,18 @@ handler('#postman',()=>{
  invalidate()
  importer.showModal()
 })
-importer.onclose=()=>{invalidate();$('#file').value=$('#pasted').value=''}
+importer.onclose=()=>{invalidate();$('#file').value=$('#pasted').value='';setDrop()}
 importer.oncancel=e=>{if(busy)e.preventDefault()}
 $('#dismiss').onclick=()=>importer.close()
-$('#pasted').oninput=()=>{invalidate();$('#file').value=''}
+$('#pasted').oninput=()=>{invalidate();$('#file').value='';setDrop()}
+$('#pasted').onpaste=()=>setTimeout(()=>preview($('#pasted').value))
 $('#preview').onclick=()=>$('#file').files.length?readExport():preview($('#pasted').value)
+function setDrop(name){$('#dropTitle').textContent=name||'Choose a file or drop it here'}
 async function readExport(droppedFile){
  invalidate()
- const file=droppedFile||$('#file').files[0],ticket=revision
+ const file=droppedFile instanceof File?droppedFile:$('#file').files[0],ticket=revision
  if(!file)return
+ setDrop(file.name)
  $('#pasted').value=''
  if(file.size>16*1024*1024){summary.textContent='File exceeds 16 MiB.';return}
  try{
@@ -798,7 +848,7 @@ async function readExport(droppedFile){
    if(ticket===revision)preview(text)
  }catch{if(ticket===revision)summary.textContent='Unable to read file.'}
 }
-$('#file').onchange=readExport
+$('#file').onchange=()=>readExport()
 const importDrop=$('#importDrop')
 for(const type of ['dragenter','dragover'])importer.addEventListener(type,event=>{event.preventDefault();importDrop.classList.add('dragging')})
 importer.addEventListener('dragleave',event=>{if(event.target===importDrop)importDrop.classList.remove('dragging')})
@@ -812,9 +862,7 @@ importer.addEventListener('drop',event=>{
  $('#pasted').value=''
  readExport(file)
 })
-importDrop.addEventListener('keydown',event=>{
- if(event.key==='Enter'||event.key===' '){event.preventDefault();$('#file').click()}
-})
+importDrop.onclick=()=>$('#file').click()
 confirmImport.onclick=async()=>{
  if(!pending||busy)return
  const {folder,environment,variables}=pending
@@ -1018,7 +1066,7 @@ handler('#saveResponse',async()=>{
  if(invoke){
    try{
      const path=await invoke('save_response',{filename,content:current.response.body})
-     toast('Saved response to '+path)
+     if(path)toast('Saved response to '+path)
    }catch(e){toast('Could not save response: '+(e.message??String(e)),'error')}
    return
  }
@@ -1085,7 +1133,7 @@ function paletteCommands(){
  function visit(items,path=[]){
    for(const item of items){
      if(item.items)visit(item.items,[...path,item.name])
-     else entries.push({group:'Request',label:item.name,meta:[item.request.method,...path].join(' · '),
+     else entries.push({group:'Request',label:item.name,meta:[item.request.method,...path].join(' · ')+(item.pinned?' · pinned':'')+(item.favorite?' · favorite':''),
        terms:item.request.url,run:()=>openSaved(item)})
    }
  }
@@ -1105,6 +1153,7 @@ function paletteCommands(){
    ['Toggle sidebar',mod+'B',()=>setSidebar(document.querySelector('.workspace').classList.contains('no-sidebar'))],
    ['Cycle theme: '+themeMode,'',()=>cycleTheme()],
    ['Copy response body','',()=>{$('#copyResponse').click()}],
+ ['Copy request as cURL','',async()=>{try{await copyText(curl(resolved()));toast('cURL copied — it includes resolved credentials','info')}catch(err){showError(err)}}],
    ['Clear captured variables','',()=>{chains.clear(env.value);$('#status').textContent='Captured variables cleared';refreshFooter();toast('Captured variables cleared','info')}]
  ]
  entries.push(...commands.map(([label,meta,run])=>({group:'Command',label,meta,run})))

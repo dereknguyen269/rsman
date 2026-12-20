@@ -14,6 +14,7 @@ use std::{
 };
 use tokio::sync::Notify;
 use tauri::{menu::{AboutMetadata, Menu, MenuItem, MenuItemKind, PredefinedMenuItem}, Emitter, Manager, State};
+use tauri_plugin_dialog::DialogExt;
 use tempfile::NamedTempFile;
 
 const LIMIT: usize = 16 * 1024 * 1024;
@@ -291,42 +292,25 @@ fn response_filename(filename: &str) -> String {
     sanitized = sanitized.trim().trim_start_matches('.').trim_end_matches(['.', ' ']).to_string();
     if sanitized.is_empty() { sanitized = "response".into(); }
     let lower = sanitized.to_ascii_lowercase();
-    if !lower.ends_with(".json") && !lower.ends_with(".txt") { sanitized.push_str(".txt"); }
+    if !lower.ends_with(".json") && !lower.ends_with(".txt") && !lower.ends_with(".png") { sanitized.push_str(".txt"); }
     sanitized
 }
 
 #[tauri::command]
-async fn save_response(filename: String, content: String) -> Result<String, String> {
-    if content.len() > LIMIT { return Err("Response exceeds 16 MiB".into()); }
-    let sanitized = response_filename(&filename);
-    let (stem, extension) = match sanitized.rsplit_once('.') {
-        Some((stem, ext)) if !stem.is_empty() => (stem.to_string(), ext.to_string()),
-        _ => (sanitized.clone(), "txt".into()),
-    };
-    let home = if cfg!(windows) {
-        std::env::var("USERPROFILE").map_err(message)?
-    } else {
-        std::env::var("HOME").map_err(message)?
-    };
-    let directory = PathBuf::from(home).join("Downloads");
-    fs::create_dir_all(&directory).map_err(message)?;
-    for attempt in 0..100 {
-        let name = if attempt == 0 { sanitized.clone() } else { format!("{} ({}){}", stem, attempt, extension) };
-        let candidate = directory.join(&name);
-        if candidate.exists() { continue; }
-        let mut temp = NamedTempFile::new_in(&directory).map_err(message)?;
-        temp.write_all(content.as_bytes()).map_err(message)?;
-        temp.as_file().sync_all().map_err(message)?;
-        match temp.persist(&candidate) {
-            Ok(_) => return Ok(candidate.to_string_lossy().into_owned()),
-            Err(_) => continue,
-        }
-    }
-    Err("Could not find an available filename in Downloads".into())
+async fn save_response(app: tauri::AppHandle, filename: String, content: String, bytes: Option<Vec<u8>>) -> Result<String, String> {
+    if content.len() > LIMIT || bytes.as_ref().is_some_and(|b| b.len() > LIMIT) { return Err("Response exceeds 16 MiB".into()); }
+    let mut dialog = app.dialog().file().set_file_name(response_filename(&filename));
+    if let Ok(downloads) = app.path().download_dir() { dialog = dialog.set_directory(downloads); }
+    // Empty string means the user cancelled the dialog.
+    let Some(path) = dialog.blocking_save_file() else { return Ok(String::new()) };
+    let path = path.into_path().map_err(message)?;
+    fs::write(&path, bytes.as_deref().unwrap_or(content.as_bytes())).map_err(message)?;
+    Ok(path.to_string_lossy().into_owned())
 }
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .menu(|app| {
             let menu = Menu::default(app)?;
             // macOS keeps Settings in the app menu, right after About

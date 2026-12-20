@@ -8,6 +8,10 @@ rsman is a desktop API client with a Rust backend and a Tauri window.
 | --- | --- |
 | ![Response as a sortable table](docs/screenshots/response-table.png) | ![Side-by-side diff of two responses](docs/screenshots/compare-diff.png) |
 
+| Load test with k6 |
+| --- |
+| ![k6 load test results](docs/screenshots/load-test.png) |
+
 ## Build on macOS
 
 Install the Xcode Command Line Tools, Node.js 22+ and the stable Rust toolchain. From the repository root run:
@@ -33,7 +37,7 @@ Finder launches use the rsman application data directory. To open an existing pr
 1. Paste a Bash cURL command in the URL field or click Import cURL. Inspect headers, auth and body before sending. The importer handles common DevTools flags and quoted strings. It rejects unsupported options, shell expressions and file input. Windows CMD quoting and ANSI-C strings are unsupported. Export includes resolved credentials.
 2. Edit query rows or the URL. Toggle rows to omit them. The Form option sends application/x-www-form-urlencoded. JSON bodies must parse after variable substitution.
 3. Open Env to add environments and edit their key/value rows. Select an environment in the top bar. Use the braces button in the URL, params, headers, auth, or body to insert a variable such as {{baseUrl}} or {{token}} at the cursor. Substitution is literal. Supply correctly escaped values for JSON strings and pre-encode reserved characters in URL variables. Form fields are encoded automatically.
-4. Save a named request in a collection or at the workspace root. Right-click a saved request or collection, or use its ellipsis button, to rename, move, duplicate, or delete it. Click a saved request, then Send. Save updates the original. The plus button creates a tab. Unsaved scratch tabs and their last response (up to 500 KB) reopen after a reload. Tabs opened from a saved request and the last 50 successful exchanges' request templates stay in memory only.
+4. Save a named request in a collection or at the workspace root. Right-click a saved request or collection, or use its ellipsis button, to rename, move, duplicate, or delete it. Pin sticks an item to the top of its list, and Favorite collects it in the Favorites section at the top of the sidebar (or Pinned, for pinned items); both are stored as `pinned`/`favorite` on the item in collections.json. Duplicates start unpinned and unfavorited. Click a saved request, then Send. Save updates the original. The plus button creates a tab. Unsaved scratch tabs and their last response (up to 500 KB) reopen after a reload. Tabs opened from a saved request and the last 50 successful exchanges' request templates stay in memory only.
 5. Click Import Postman. Choose a Postman Collection v2.1 JSON or Environment JSON export. Alternatively paste the full JSON and click Preview. Check the list and warnings, then click Import. Existing names get numeric suffixes. Request values are saved as entered. Disabled environment variables are omitted. Collection variables become a separate environment. Only one environment is active at a time, so combine any required values in Environments. Path parameters with missing values become {{name}} placeholders. Requests with unsupported auth or body modes are skipped. Scripts are never executed.
 6. Read the response as Body, Table, Raw, Headers, Overview or Tests. Table appears for JSON. It shows an array of objects, or the main array inside an object such as `rows`, as a sortable grid with expandable nested values and 200-row paging.
 7. Click Compare to read a second response next to the current one. Pick another open tab (live) or pin a snapshot of the current response. Highlight differences marks changed, added and removed JSON keys, with ↑ and ↓ to jump between changes. Below 1600 px wide the request pane hides while comparing, and ⌘↵ still sends.
@@ -72,6 +76,8 @@ node cli/rsman.mjs --workspace . --env Staging --collection 'API / Smoke' --juni
 ```
 
 Or install the `rsman-0.2.1.tgz` build artifact locally and call `rsman-run` with the same options. In CI, `--env-file` accepts a flat JSON object of variable overrides, so secrets can be injected without committing `.pmlite/local.json`. Use `--allow-scripts` to run optional JavaScript tests. When running from source, build their runtime first with `npm ci` and `npm run build:script`.
+
+For AI agents and scripts, `--list --json` prints the saved requests (path, method, URL), and `--json` replaces the text output with one JSON document: `{ok, runs:[{path, ok, status, elapsed, results}]}`. Add `--include-body` for response headers and body; it is off by default because bodies can contain secrets. `--curl 'curl https://…'` sends one ad hoc request (checks and `--json` work the same, `--env` still resolves `{{vars}}`). Nothing needs the desktop UI.
 
 The runner continues through failures and writes a JUnit report when requested. Exit codes are 0 for passing checks, 1 for request or check failures, and 2 for setup or usage errors. By default, HTTP 4xx and 5xx fail a request. Add an explicit status assertion to test an expected error response. The report includes check and capture names without listing captured values.
 
