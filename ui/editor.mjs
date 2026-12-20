@@ -7,8 +7,9 @@ import {collectionOptions,containsItem,duplicateItem,moveItem,replaceItem} from 
 import {readResponse,responseView as drawResponse,formatDuration} from './response.mjs'
 import {createCompare} from './compare.mjs'
 import {icon} from './icons.mjs'
+import {createLoadTest} from './load-test.mjs'
 import {blank,parse,sync,query,build,curl,substitutedJsonText} from './request.mjs'
-import {resolve,previewPostman} from "./workspace.mjs"
+import {resolve,previewPostman,applyVariable} from "./workspace.mjs"
 const $=s=>document.querySelector(s),main=$('main'),url=$('#url'),dialog=$('#curlDialog'),box=$('#curlDialog textarea')
 for(const el of document.querySelectorAll('[data-icon]'))el.innerHTML=icon(el.dataset.icon,Number(el.dataset.iconSize)||16)
 function withIcon(el,name,size){
@@ -377,7 +378,7 @@ function setSidebar(open){
  $('#panelToggle').setAttribute('aria-pressed',String(open))
  try{localStorage.setItem('rsman.sidebar',open?'1':'0')}catch{}
 }
-function resolved(){return resolve(r,effectiveEnvironment())}
+function resolved(){return resolve(r,effectiveEnvironment(),env.value)}
 function button(parent,label,fn){
  const b=element(parent,'button',label)
  b.onclick=async()=>{try{await fn()}catch(e){$('#error').textContent=(e.message??String(e))}}
@@ -385,6 +386,7 @@ function button(parent,label,fn){
 }
 function responseView(t){drawResponse(t);compare?.refresh()}
 function activate(t){
+ showLoad(false)
  if(current&&current!==t){
    current.view=tab
    current.scroll={...(current.scroll||{}),[tab]:main.scrollTop,url:url.scrollLeft}
@@ -409,7 +411,9 @@ function isDirtyTab(t){
 }
 function displayTabName(t){
  if(t.source)return t.name
- if(t.r.url){try{const u=new URL(t.r.url);const seg=u.pathname.split('/').filter(Boolean).pop();return (t.r.method||'GET')+' '+(seg||u.host)}catch{}}
+ if(t.r.url){try{const u=new URL(t.r.url);const seg=u.pathname.split('/').filter(Boolean).pop();return (t.r.method||'GET')+' '+(seg||u.host)}catch{
+   // not a full URL yet (e.g. {{host}}/list): still name the tab after its last path segment
+   const seg=t.r.url.split(/[?#]/)[0].split('/').filter(Boolean).pop();return (t.r.method||'GET')+' '+(seg||t.r.url)}}
  return t.name
 }
 async function closeTab(t){
@@ -704,9 +708,10 @@ async function saveEnv(next,selected=env.value||Object.keys(next)[0],announce=tr
  choices(selected)
  if(announce)toast('Environments saved')
 }
-const openEnvironmentEditor=createEnvironmentEditor({save:saveEnv,ask,toast})
+const openEnvironmentEditor=createEnvironmentEditor({save:saveEnv,ask,toast,apply:(key,value)=>{const n=applyVariable(r,key,value);if(n)render();return n}})
 function manageEnvironments(addVariable=false){
  if(!ready)throw Error('Wait for the workspace to load before editing environments.')
+ showPage('envs')
  openEnvironmentEditor(envs,env.value,addVariable)
 }
 handler('#manage',()=>manageEnvironments())
@@ -841,6 +846,31 @@ confirmImport.onclick=async()=>{
  finally{busy=false;controls.forEach(el=>el.disabled=false);confirmImport.disabled=!pending}
 }
 let sendSequence=0
+function loadTargets(){
+ const list=r.url.trim()?[{name:displayTabName(current),method:r.method,group:'Open tab',request:r}]:[] // an empty draft is not a request to test
+ ;(function visit(items,path=[]){for(const item of items){
+   if(item.items)visit(item.items,[...path,item.name])
+   else list.push({name:item.name,method:item.request.method,group:path.join(' / '),request:item.request})
+ }})(folders)
+ return list
+}
+const loadTest=createLoadTest({invoke,targets:loadTargets,build:request=>build(resolve(structuredClone(request),effectiveEnvironment(),env.value)),envName:()=>env.value})
+// Pages share the main area with the request editor: '' = request editor, 'load', 'envs'
+let page=''
+function showPage(name){
+ page=name
+ $('#loadView').hidden=name!=='load';$('#settings').hidden=name!=='envs';$('.editors').hidden=!!name
+ syncRail()
+}
+const showLoad=on=>showPage(on?'load':'')
+function syncRail(){
+ const history=!$('#historyView').hidden
+ for(const [id,active] of [['#loadRail',page==='load'],['#manage',page==='envs'],['#apiRail',!page&&!history],['#logRail',!page&&history]]){
+   $(id).classList.toggle('current',active);$(id).setAttribute('aria-pressed',active)
+ }
+}
+handler('#loadTest',()=>{showLoad(true);return loadTest.open()})
+handler('#loadRail',()=>{showLoad(true);return loadTest.open()})
 handler('#cancelSend',async()=>{
  const t=current
  if(!t?.busy||!t.sendId)return
@@ -853,7 +883,7 @@ handler('#send',async()=>{
  const copy=structuredClone(r),scope=env.value
  const environment=effectiveEnvironment(scope)
  const saveCaptures=chains.begin(scope,captureNames(copy))
- const request=build(resolve(copy,environment))
+ const request=build(resolve(copy,environment,scope))
  const runScripts=scriptEnabled
  clearResponseSearch()
  t.busy=true;t.testResults=[];t.response=null;t.responseError=null
@@ -1021,13 +1051,10 @@ handler('#newRequest',()=>{openTab('Untitled');url.focus()})
 function showLibrary(history){
  $('#collectionView').hidden=history
  $('#historyView').hidden=!history
- for(const [id,active] of [['#apiRail',!history],['#logRail',history]]){
-   $(id).classList.toggle('current',active)
-   $(id).setAttribute('aria-pressed',active)
- }
+ syncRail()
 }
-handler('#apiRail',()=>showLibrary(false))
-handler('#logRail',()=>showLibrary(true))
+handler('#apiRail',()=>{showLibrary(false);showLoad(false)})
+handler('#logRail',()=>{showLibrary(true);showLoad(false)})
 for(const b of document.querySelectorAll('#responseTabs button')){
  b.onclick=()=>{current.responseTab=b.dataset.view;clearResponseSearch();responseView(current)}
 }

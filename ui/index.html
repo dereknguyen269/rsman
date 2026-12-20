@@ -19,7 +19,8 @@
 <div class="workspace">
   <nav class="rail" aria-label="Workspace">
     <button id="apiRail" class="current" aria-pressed="true"><span data-icon="globe" data-icon-size="18"></span>API</button>
-    <button id="manage" aria-label="Manage environments" title="Manage environments"><span data-icon="sliders" data-icon-size="18"></span>Envs</button>
+    <button id="manage" aria-pressed="false" aria-label="Manage environments" title="Manage environments"><span data-icon="sliders" data-icon-size="18"></span>Envs</button>
+    <button id="loadRail" aria-pressed="false"><span data-icon="zap" data-icon-size="18"></span>Load</button>
     <button id="logRail" aria-pressed="false"><span data-icon="history" data-icon-size="18"></span>History</button>
     <button id="panelToggle" aria-pressed="true" title="Toggle sidebar (⌘B)"><span data-icon="panel" data-icon-size="18"></span>Sidebar</button>
   </nav>
@@ -42,6 +43,7 @@
       <div id="tabs" aria-label="Open requests"></div>
       <div class="request-actions">
         <button id="imp" class="quiet" title="Import cURL"><span data-icon="upload"></span>Import cURL</button>
+        <button id="loadTest" class="quiet" type="button" title="Load test this request with k6"><span data-icon="zap"></span>Load test</button>
         <button id="exp" class="quiet" title="Export as cURL"><span data-icon="download"></span>Export cURL</button>
         <button id="save" class="quiet"><span data-icon="save"></span>Save as…</button>
         <button id="update" class="primary"><span data-icon="save"></span>Save</button>
@@ -114,6 +116,72 @@
       </section>
     </div>
   </div>
+<section id="loadView" class="load-view" aria-labelledby="loadTitle" hidden>
+  <div class="load-config">
+    <h2 id="loadTitle">Load test · k6</h2>
+    <p id="loadStatus" role="status"></p>
+    <p id="loadEnv" class="empty-hint"></p>
+    <progress id="loadProgress" hidden></progress>
+    <div class="dialog-actions load-actions"><button id="loadInstall" type="button" hidden>Install k6</button><button id="loadRun" class="primary" type="button" hidden>Run</button><button id="loadCancel" type="button" hidden>Stop</button></div>
+  <div id="loadSetup" hidden>
+    <fieldset id="loadTargets" class="load-targets"><legend>Requests to run at the same time</legend>
+      <div class="load-target-bar">
+        <span id="loadCount" aria-live="polite"></span>
+        <input id="loadFilter" type="search" placeholder="Filter…" aria-label="Filter requests" autocomplete="off" hidden>
+        <button id="loadAll" type="button">All</button><button id="loadNone" type="button">None</button>
+      </div>
+      <div id="loadTargetList" class="load-target-list"></div>
+    </fieldset>
+    <div id="loadTemplates" class="load-templates" role="group" aria-label="Scenario templates"></div>
+    <p id="loadHint"></p>
+    <p id="loadStagesNote" class="empty-hint"></p>
+    <div id="loadStages" aria-label="Stages"></div>
+    <div id="loadRamp" class="load-ramp"></div>
+    <button id="loadAddStage" type="button" class="with-icon"><span data-icon="plus"></span>Stage</button>
+    <div class="load-limits">
+      <label class="dialog-field"><span>Slow limit: p95 under (ms)</span><input id="loadP95" type="number" min="1" placeholder="none"></label>
+      <label class="dialog-field"><span>Error limit: failed under (%)</span><input id="loadErr" type="number" min="0" max="100" step="0.1" placeholder="none"></label>
+    </div>
+    <p class="empty-hint">Sends every selected request in parallel, with the selected environment resolved, repeatedly from this machine. Each request gets its own virtual users. Only test APIs you are allowed to load.</p>
+  </div>
+  </div>
+  <div class="load-output">
+    <p id="loadEmpty" class="empty">Run a test to see its results here.</p>
+    <div id="loadResult" hidden></div>
+    <details id="loadHistory" open hidden><summary>History</summary><div id="loadRuns"></div><button id="loadClear" type="button">Clear history</button></details>
+  </div>
+</section>
+<section id="settings" class="env-view" aria-labelledby="environmentTitle" hidden>
+  <h2 id="environmentTitle">Environments</h2>
+  <div class="env-manager">
+    <aside class="env-list" aria-label="Environment list">
+      <div id="environmentList"></div>
+      <button id="newEnvironment" type="button" class="with-icon"><span data-icon="plus"></span>Environment</button>
+    </aside>
+    <section aria-label="Environment variables">
+      <p id="environmentEmpty" class="empty">Create an environment to add variables.</p>
+      <div id="environmentFields" hidden>
+        <div class="env-head">
+          <label class="dialog-field"><span>Environment name</span><input id="environmentName" autocomplete="off"></label>
+          <button id="useEnvironment" type="button" aria-pressed="false" title="Requests use this environment's variables"></button>
+        </div>
+        <div class="env-variable-header"><strong>Variables</strong><input id="environmentFilter" type="search" placeholder="Filter variables…" aria-label="Filter variables" autocomplete="off"><button id="revealVariables" type="button" aria-pressed="false">Show values</button></div>
+        <div id="environmentRows" aria-label="Variables"></div>
+        <p id="environmentNoRows" class="empty-hint" hidden>No variables yet. Add one, then use it in requests as <code>{{name}}</code>.</p>
+        <button id="newVariable" type="button" class="with-icon"><span data-icon="plus"></span>Variable</button>
+        <div class="env-actions">
+          <button id="duplicateEnvironment" type="button">Duplicate</button>
+          <button id="deleteEnvironment" class="danger" type="button">Delete…</button>
+        </div>
+      </div>
+    </section>
+  </div>
+  <p id="environmentMessage" role="status" class="env-note"></p>
+  <p class="env-note">Use <code>{{name}}</code> in requests. Values are stored locally in plaintext.</p>
+  <p id="problem" role="alert"></p>
+  <button id="environmentUndo" type="button" hidden>Undo</button>
+  <div class="dialog-actions"><button id="back" type="button" title="Throw away unsaved changes">Discard changes</button><button id="commit" class="primary" type="button">Save environments</button></div>
+</section>
 </div>
 <footer><span id="footerEnv">No environment</span><span id="status" role="status">Saved requests live in .pmlite</span><span id="footerState"></span></footer>
 <dialog id="searchDialog" aria-labelledby="searchTitle">
@@ -129,32 +197,6 @@
   <p class="empty-hint">Drafts are unsaved tabs that reopen after a reload. History is kept for the session only.</p>
   <div class="dialog-actions"><button id="settingsClose" class="primary" type="button">Done</button></div></dialog>
 <dialog id="curlDialog" aria-label="cURL"><h2>cURL · Bash</h2><textarea aria-label="cURL command"></textarea><p role=alert></p><div class="dialog-actions"><button id=cancel>Close</button><button id=apply class=primary>Import</button></div></dialog>
-<dialog id="settings" aria-labelledby="environmentTitle">
-  <h2 id="environmentTitle">Environments</h2>
-  <div class="env-manager">
-    <aside class="env-list" aria-label="Environment list">
-      <div id="environmentList"></div>
-      <button id="newEnvironment" type="button" class="with-icon"><span data-icon="plus"></span>Environment</button>
-    </aside>
-    <section aria-label="Environment variables">
-      <p id="environmentEmpty" class="empty">Create an environment to add variables.</p>
-      <div id="environmentFields" hidden>
-        <label class="dialog-field"><span>Environment name</span><input id="environmentName" autocomplete="off"></label>
-        <div class="env-variable-header"><strong>Variables</strong><input id="environmentFilter" type="search" placeholder="Filter variables…" aria-label="Filter variables" autocomplete="off"><button id="revealVariables" type="button" aria-pressed="false">Show values</button></div>
-        <div id="environmentRows" aria-label="Variables"></div>
-        <button id="newVariable" type="button" class="with-icon"><span data-icon="plus"></span>Variable</button>
-        <div class="env-actions">
-          <button id="duplicateEnvironment" type="button">Duplicate</button>
-          <button id="deleteEnvironment" class="danger" type="button">Delete…</button>
-        </div>
-      </div>
-    </section>
-  </div>
-  <p class="env-note">Use <code>{{name}}</code> in requests. Values are stored locally in plaintext.</p>
-  <p id="problem" role="alert"></p>
-  <button id="environmentUndo" type="button" hidden>Undo</button>
-  <div class="dialog-actions"><button id="back" type="button">Cancel</button><button id="commit" class="primary" type="button">Save environments</button></div>
-</dialog>
 <dialog id=importer aria-labelledby=importTitle>
 <h2 id=importTitle>Import from Postman</h2>
 <p>Choose a Collection v2.1 or Environment export, or paste its JSON below.</p>

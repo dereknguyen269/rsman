@@ -72,7 +72,7 @@ class ScriptEditor extends HTMLElement {
       doc:this.value??'',
       parent:editor,
       extensions:[
-        Prec.high(keymap.of([{key:'Ctrl-Space',run:view=>{view.dom.dispatchEvent(new CustomEvent('rsman-insert-variable',{bubbles:true}));return true}}])),
+        Prec.highest(keymap.of([{key:'Ctrl-Space',run:view=>{view.dom.dispatchEvent(new CustomEvent('rsman-insert-variable',{bubbles:true}));return true}}])),
         basicSetup,...(mode==='raw'?[]:[javascript()]),theme,syntaxHighlighting(syntax),indentUnit.of('  '),keymap.of([indentWithTab]),
         wrapMode.of([]),
         EditorView.contentAttributes.of({'aria-label':this.getAttribute('data-label')||'JavaScript tests',spellcheck:'false'}),

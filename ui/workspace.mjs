@@ -1,8 +1,10 @@
 import {blank,sync,rows,query,build} from './request.mjs'
-export function resolve(r,env){
+// label: name of the active environment ('' = none selected); only used to make the error say what to fix
+export function resolve(r,env,label){
+ const where=label===undefined?'':label?'. Environment “'+label+'” does not define it; add it under Envs':'. No environment is selected; choose one in the top bar'
  const x=structuredClone(r)
  const sub=s=>s.replace(/{{\s*([^{}]+?)\s*}}/g,(_,name)=>{
-   if(!Object.hasOwn(env,name))throw Error('Missing variable '+name)
+   if(!Object.hasOwn(env,name))throw Error('Missing variable '+name+where)
    return String(env[name])
  })
  for(const k of ['url','body','key','secret']){
@@ -111,4 +113,31 @@ export function previewPostman(text,folders,envs){
  }
  result.summary=[...lines,...result.warnings].join('\n')
  return result
+}
+
+// Replaces literal occurrences of a variable's value in the request with {{key}}; returns how many were replaced.
+// JSON bodies only change inside strings, so numbers and booleans keep their type.
+export function applyVariable(r,key,value){
+ value=String(value??'')
+ if(value.length<3)return 0 // shorter values would match far too much
+ const token='{{'+key+'}}';let n=0
+ const swap=s=>{const parts=String(s??'').split(value);n+=parts.length-1;return parts.join(token)}
+ const url=swap(r.url)
+ if(url!==r.url)sync(r,url)
+ for(const list of [r.headers,r.form])for(const item of list??[])item.value=swap(item.value)
+ if(r.auth!=='None'){r.key=swap(r.key);r.secret=swap(r.secret)}
+ if(r.type==='Raw')r.body=swap(r.body)
+ if(r.type==='JSON'){
+   let out='',from=0,quoted=false,scanned=0
+   for(let i=r.body.indexOf(value);i>=0;i=r.body.indexOf(value,from)){
+     for(;scanned<i;scanned++){
+       if(r.body[scanned]==='\\'&&quoted)scanned++
+       else if(r.body[scanned]==='"')quoted=!quoted
+     }
+     out+=r.body.slice(from,i)+(quoted?(n++,token):value)
+     from=i+value.length
+   }
+   r.body=out+r.body.slice(from)
+ }
+ return n
 }

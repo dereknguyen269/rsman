@@ -16,6 +16,7 @@ const paths = {
   save: '<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><path d="M17 21v-8H7v8M7 3v5h8"/>',
   columns: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18"/>',
   pin: '<path d="M12 17v5"/><path d="M9 3h6l-1 7 3 3v2H7v-2l3-3-1-7Z"/>',
+  zap: '<path d="M13 2 3 14h9l-1 8 10-12h-9l1-8Z"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
   alert: '<path d="m21.7 18.4-8-14A2 2 0 0 0 12 3.2a2 2 0 0 0-1.7 1L2.3 18.4A2 2 0 0 0 4 21.5h16a2 2 0 0 0 1.7-3.1Z"/><path d="M12 9v4M12 17h.01"/>',
   info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>',

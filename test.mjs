@@ -217,3 +217,78 @@ test('diffRows pairs a changed value with its key and ignores trailing commas', 
   const rows = diffRows(['{', '"a": 1,', '"b": 2', '}'], ['{', '"a": 1', '"b": 3,', '"c": 4', '}'])
   assert.deepEqual(rows.map(row => row.type), ['same', 'same', 'chg', 'add', 'same'])
 })
+
+test('k6Script embeds the request and scenario, and validates limits', async () => {
+  const {k6Script, TEMPLATES} = await import('./ui/k6.mjs')
+  const req = {method: 'POST', url: "https://a.test/x?q='1'", headers: [['X-A', '"b"']], body: '{"a":1}'}
+  const script = k6Script(req, {stages: [{seconds: 5, target: 3}], p95: 500, errorRate: 2})
+  assert.match(script, /"stages":\[\{"duration":"5s","target":3\}\]/)
+  assert.match(script, /"p\(95\)<500"/)
+  assert.match(script, /"rate<0\.02"/)
+  assert.ok(script.includes(`const R=[{"method":"POST","url":"https://a.test/x?q='1'","body":"{\\"a\\":1}","headers":{"X-A":"\\"b\\""}}]`))
+  for (const t of Object.values(TEMPLATES)) k6Script(req, t)
+  assert.throws(() => k6Script(req, {stages: []}))
+  assert.throws(() => k6Script(req, {stages: [{seconds: 0, target: 1}]}))
+  assert.throws(() => k6Script(req, {stages: [{seconds: 1, target: 5000}]}))
+})
+
+test('k6Script runs several requests as parallel scenarios and summarize splits them', async () => {
+  const {k6Script, summarize} = await import('./ui/k6.mjs')
+  const a = {method: 'GET', url: 'https://a.test/a', headers: [], body: null}, b = {method: 'POST', url: 'https://a.test/b', headers: [['X', '1']], body: '{}'}
+  const script = k6Script([a, b], {stages: [{seconds: 5, target: 3}], p95: 500})
+  assert.match(script, /"r1":\{"executor":"ramping-vus"/)
+  assert.match(script, /"r2":\{/)
+  assert.match(script, /"startVUs":1/) // 0 would bring a single user online only at the end of the first stage
+  assert.match(script, /export function r2\(\)\{run\(1\)\}/)
+  assert.match(script, /"http_req_duration\{req:r2\}":\["p\(95\)<500"\]/)
+  assert.throws(() => k6Script([a, b], {stages: [{seconds: 5, target: 600}]}), /1000/)
+  const lat = (p95) => ({min: 1, avg: 2, med: 2, 'p(90)': p95, 'p(95)': p95, max: p95})
+  const m = {http_reqs: {count: 30, rate: 3}, http_req_duration: lat(50), http_req_failed: {value: 0.1}, vus_max: {value: 6},
+    'http_reqs{req:r1}': {count: 20, rate: 2}, 'http_reqs{req:r2}': {count: 10, rate: 1},
+    'http_req_duration{req:r1}': lat(10), 'http_req_duration{req:r2}': {...lat(90), thresholds: {'p(95)<80': true}},
+    'http_req_failed{req:r1}': {value: 0}, 'http_req_failed{req:r2}': {value: 0.3}}
+  const out = summarize({metrics: m}, ['List', 'Create'])
+  assert.deepEqual(out.rows.map(x => [x.name, x.requests, Math.round(x.failed)]), [['List', 20, 0], ['Create', 10, 30]])
+  assert.match(out.notes.join(' '), /Slowest request: Create/)
+  assert.match(out.notes.join(' '), /Limit broken: Create: p\(95\)<80/)
+  assert.equal(out.status, 'fail')
+})
+
+test('summarize turns a k6 summary into a verdict and plain notes', async () => {
+  const {summarize} = await import('./ui/k6.mjs')
+  const base = {http_reqs: {count: 100, rate: 10}, http_req_duration: {min: 1, avg: 5, med: 4, 'p(90)': 8, 'p(95)': 9, max: 20}, http_req_failed: {value: 0}, checks: {value: 1}, vus_max: {value: 3}}
+  assert.equal(summarize({metrics: base}).status, 'pass')
+  const warn = summarize({metrics: {...base, http_req_failed: {value: 0.02}}})
+  assert.equal(warn.status, 'warn')
+  assert.match(warn.notes.join(' '), /2\.0% of requests failed/)
+  assert.equal((await import('./ui/k6.mjs')).pct(0.0001), '<0.01%')
+  const slow = summarize(JSON.stringify({metrics: {...base, http_req_duration: {...base.http_req_duration, thresholds: {'p(95)<5': true}}}}))
+  assert.equal(slow.status, 'fail')
+  assert.match(slow.notes.join(' '), /Limit broken: p\(95\)<5/)
+  assert.equal(summarize({metrics: {}}).status, 'fail')
+})
+
+test('compareRuns reports meaningful changes only', async () => {
+  const {compareRuns} = await import('./ui/k6.mjs')
+  const run = (p95, rps, failed) => ({latency: {p95}, rps, failed})
+  assert.deepEqual(compareRuns(run(100, 50, 0), run(102, 51, 0)), [])
+  assert.deepEqual(compareRuns(run(100, 50, 0), run(150, 40, 2)).map(x => [x.text, x.bad]),
+    [['p95 +50%', true], ['throughput -20%', true], ['failed up from 0% to 2.0%', true]])
+  assert.equal(compareRuns(run(100, 50, 0), run(60, 80, 0)).every(x => !x.bad), true)
+})
+
+test('resolve explains missing variables and applyVariable swaps literals for tokens', async () => {
+  const {resolve, applyVariable} = await import('./ui/workspace.mjs')
+  const req = () => ({...blankRequest(), url: 'https://api.test/v1/{{id}}'})
+  assert.throws(() => resolve(req(), {}, ''), /No environment is selected/)
+  assert.throws(() => resolve(req(), {}, 'Staging'), /“Staging” does not define it/)
+  assert.throws(() => resolve(req(), {}), /^Error: Missing variable id$/)
+  const r = {...blankRequest(), url: 'https://api.test/v1/users?token=abcdef', headers: [{key: 'X-Key', value: 'abcdef', on: true}], type: 'JSON', body: '{"k":"abcdef","n":123456}'}
+  assert.equal(applyVariable(r, 'secret', 'abcdef'), 3) // url, header value, JSON string value
+  assert.equal(r.url, 'https://api.test/v1/users?token={{secret}}')
+  assert.equal(r.headers[0].value, '{{secret}}')
+  assert.equal(applyVariable(r, 'short', 'ab'), 0)
+  const num = {...blankRequest(), type: 'JSON', body: '{"n":123456}'}
+  assert.equal(applyVariable(num, 'n', '123456'), 0) // outside a string: leave the number alone
+  assert.equal(num.body, '{"n":123456}')
+})

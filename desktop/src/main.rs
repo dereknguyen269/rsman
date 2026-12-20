@@ -214,6 +214,75 @@ async fn send_request(state: State<'_, App>, request: Request, request_id: Strin
     result
 }
 
+async fn tool(candidates: &[&str], args: &[&str]) -> Option<(PathBuf, String)> {
+    for candidate in candidates {
+        let mut command = tokio::process::Command::new(candidate);
+        command.args(args).kill_on_drop(true);
+        #[cfg(windows)]
+        command.creation_flags(0x0800_0000);
+        if let Ok(output) = command.output().await {
+            if output.status.success() {
+                return Some((PathBuf::from(candidate), String::from_utf8_lossy(&output.stdout).trim().to_string()));
+            }
+        }
+    }
+    None
+}
+
+// GUI apps do not inherit the shell PATH, so well-known install locations are tried too
+const K6: [&str; 4] = ["k6", "/opt/homebrew/bin/k6", "/usr/local/bin/k6", "C:\\Program Files\\k6\\k6.exe"];
+
+#[tauri::command]
+async fn k6_status() -> Option<String> {
+    tool(&K6, &["version"]).await.map(|(_, version)| version)
+}
+
+#[tauri::command]
+async fn k6_install() -> Result<String, String> {
+    let (program, args): (&[&str], &[&str]) = if cfg!(target_os = "macos") {
+        (&["brew", "/opt/homebrew/bin/brew", "/usr/local/bin/brew"], &["install", "k6"])
+    } else if cfg!(windows) {
+        (&["winget"], &["install", "k6", "--source", "winget", "--accept-source-agreements", "--accept-package-agreements"])
+    } else {
+        return Err("Install k6 from https://grafana.com/docs/k6/latest/set-up/install-k6/ and reopen this dialog".into());
+    };
+    let (path, _) = tool(program, &["--version"]).await.ok_or("Package manager not found (Homebrew or winget). Install k6 manually.")?;
+    let mut command = tokio::process::Command::new(path);
+    command.args(args).kill_on_drop(true);
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000);
+    let output = command.output().await.map_err(message)?;
+    if !output.status.success() { return Err(String::from_utf8_lossy(&output.stderr).trim().to_string()); }
+    k6_status().await.ok_or_else(|| "k6 installed but not found; restart rsman".into())
+}
+
+#[tauri::command]
+async fn k6_run(state: State<'_, App>, script: String, request_id: String) -> Result<String, String> {
+    if script.len() > LIMIT { return Err("Script exceeds 16 MiB".into()); }
+    let (path, _) = tool(&K6, &["version"]).await.ok_or("k6 is not installed")?;
+    let mut file = tempfile::Builder::new().suffix(".js").tempfile().map_err(message)?;
+    file.write_all(script.as_bytes()).map_err(message)?;
+    let notify = Arc::new(Notify::new());
+    state.inflight.lock().map_err(message)?.insert(request_id.clone(), notify.clone());
+    let summary = tempfile::Builder::new().suffix(".json").tempfile().map_err(message)?;
+    let mut command = tokio::process::Command::new(path);
+    command.args(["run", "--quiet", "--no-color", "--summary-export"]).arg(summary.path()).arg(file.path()).kill_on_drop(true);
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000);
+    // dropping the pending future on cancel kills k6 (kill_on_drop)
+    let result = tokio::select! {
+        biased;
+        // k6 exits non-zero when a threshold fails but still writes the summary
+        output = command.output() => output.map_err(message).and_then(|o| match fs::read_to_string(summary.path()) {
+            Ok(json) if !json.trim().is_empty() => Ok(json),
+            _ => Err(format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))),
+        }),
+        _ = notify.notified() => Err("CANCELLED".into()),
+    };
+    if let Ok(mut inflight) = state.inflight.lock() { inflight.remove(&request_id); }
+    result
+}
+
 fn response_filename(filename: &str) -> String {
     let base = Path::new(filename).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
     let mut sanitized: String = base.chars().map(|c| {
@@ -298,7 +367,7 @@ fn main() {
             app.manage(App { workspace: Workspace { root: workspace, lock: Mutex::new(()) }, client, inflight: Mutex::new(HashMap::new()) });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![workspace, send_request, cancel_request, save_response])
+        .invoke_handler(tauri::generate_handler![workspace, send_request, cancel_request, save_response, k6_status, k6_install, k6_run])
         .run(tauri::generate_context!())
         .expect("Failed to run rsman");
 }
