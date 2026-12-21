@@ -304,9 +304,9 @@ async fn k6_run(state: State<'_, App>, script: String, request_id: String) -> Re
 }
 
 fn response_filename(filename: &str) -> String {
-    let base = Path::new(filename).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let base = filename.rsplit(['/', '\\']).next().unwrap_or("");
     let mut sanitized: String = base.chars().map(|c| {
-        if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { '-' } else { c }
+        if c.is_control() || matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|') { '-' } else { c }
     }).collect();
     sanitized = sanitized.trim().trim_start_matches('.').trim_end_matches(['.', ' ']).to_string();
     if sanitized.is_empty() { sanitized = "response".into(); }

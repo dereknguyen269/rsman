@@ -22,7 +22,7 @@ jobs:
           - language: javascript-typescript
             build-mode: none
           - language: rust
-            build-mode: manual
+            build-mode: none
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -33,25 +33,6 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
-      # Rust is a compiled language: CodeQL needs a successful build to
-      # trace. Mirror release.yml (Tauri system libs + generated UI
-      # bundles, which generate_context! embeds) before building.
-      - if: matrix.language == 'rust'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
-      - if: matrix.language == 'rust'
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - if: matrix.language == 'rust'
-        run: |
-          npm ci
-          npm run build:script
-      - if: matrix.language == 'rust'
-        uses: dtolnay/rust-toolchain@stable
-      - if: matrix.language == 'rust'
-        run: cargo build --manifest-path desktop/Cargo.toml
       - uses: github/codeql-action/analyze@v4
         with:
           category: "/language:${{ matrix.language }}"
