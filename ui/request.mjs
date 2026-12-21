@@ -1,3 +1,4 @@
+import {multipartBody} from './multipart.mjs'
 export const rows = s => Array.from(new URLSearchParams(s), ([key,value])=>({key,value,on:true}))
 export const enabled = list => list.filter(r=>r.on && r.key)
 export const encode = list => new URLSearchParams(enabled(list).map(r=>[r.key,r.value])).toString()
@@ -52,7 +53,7 @@ export function query(url,params,resolveVariable){
 }
 
 export function blank(){
-  return {method:'GET',url:'',headers:[],params:[],type:'None',body:'',form:[],auth:'None',key:'',secret:'',location:'Header'}
+  return {method:'GET',url:'',headers:[],params:[],type:'None',body:'',form:[],multipart:[],auth:'None',key:'',secret:'',location:'Header'}
 }
 function tokens(s){
   const out=[]
@@ -127,6 +128,7 @@ export function parse(s){
 }
 export function build(r){
   let url=r.url
+  if([r.url,r.auth==='None'?'':r.secret,['JSON','Raw'].includes(r.type)?r.body:'',...[r.headers,r.params,...(r.type==='Form'?[r.form]:r.type==='Multipart'?[r.multipart]:[])].flatMap(list=>(list??[]).filter(row=>row.on).flatMap(row=>[row.key,row.value]))].some(value=>String(value??'').includes('[REDACTED]')))throw Error('Replace redacted fields with environment variables or new values before sending.')
   const headers=enabled(r.headers).map(({key,value})=>[key,value])
   function add(k,v,optional=false){
     if(headers.some(([name])=>name.toLowerCase()===k.toLowerCase())){
@@ -151,6 +153,12 @@ export function build(r){
       url=new URL(parts.base+'?'+existing.join('&')+parts.hash).href
     }
   }
+  if(r.type==='Multipart'){
+    if(headers.some(([name])=>/^(content-type|content-length|transfer-encoding)$/i.test(name)))throw Error('Remove manually configured Content-Type, Content-Length or Transfer-Encoding for multipart.')
+    const {bytes,contentType}=multipartBody(r.multipart)
+    add('Content-Type',contentType)
+    return {method:r.method,url,headers,body:null,bytes}
+  }
   const body=r.type==='None'?null:r.type==='Form'?encode(r.form):r.body
   if(r.type==='JSON')JSON.parse(body)
   if(body!==null)add('Content-Type',({'JSON':'application/json',Form:'application/x-www-form-urlencoded',Raw:'text/plain'})[r.type],true)
@@ -159,7 +167,8 @@ export function build(r){
 }
 const quote=s=>"'"+s.replaceAll("'","'\\''")+"'"
 export function curl(r){
-  const {method,url,headers,body}=build(r)
+  const {method,url,headers,body,bytes}=build(r)
+  if(bytes)throw Error('Multipart cURL export requires reselecting files in another client.')
   return ['curl -g -X',quote(method),quote(url),...headers.map(([k,v])=>'-H '+quote(k+': '+v)),...(body===null?[]:['--data-raw '+quote(body)])].join(' ')
 }
 // Replace {{variables}} so JSON.parse can validate the body that resolve() will send:

@@ -12,6 +12,8 @@ import {resolve as resolveRequest} from '../ui/workspace.mjs'
 import {captureNames, evaluate} from '../ui/checks.mjs'
 import {readResponse} from '../ui/response.mjs'
 import {ChainVariables} from '../ui/chain.mjs'
+import {isVault,unlockVault} from '../ui/vault.mjs'
+import {redactUrl,secretValues,safeResponse,redactText} from '../ui/privacy.mjs'
 
 const LIMIT = 16 * 1024 * 1024
 // Read the version from package.json when available (source, npm package, Tauri resources).
@@ -23,12 +25,12 @@ export const USER_AGENT = version ? 'rsman/'+version : 'rsman'
 const help = `Usage: node cli/rsman.mjs [options]
 
   --workspace PATH   Project directory containing .pmlite/ (default: cwd)
-  --env NAME         Named environment in .pmlite/local.json
+  --env NAME         Named environment in .pmlite/local.json (RSMAN_VAULT_PASSWORD unlocks encrypted vault)
   --env-file PATH    Flat JSON object of variable overrides
   --collection PATH  Run only the specified collection path, e.g. "API / Smoke"
   --junit PATH       Write a JUnit XML report
   --json             Print one JSON document to stdout instead of text (for agents and scripts)
-  --include-body     With --json, include response status, headers and body (may contain secrets)
+  --include-body     With --json, include response headers and JSON body with recognized secrets redacted
   --curl 'CMD'       Send one ad hoc request from a cURL command instead of saved requests
   --list             Print the matching saved requests (method, url, path) and exit; honors --json
   --allow-scripts    Run optional, isolated JavaScript tests in saved requests
@@ -65,14 +67,15 @@ async function send(request) {
   if (!request.headers.some(([name])=>/^user-agent$/i.test(name))) headers.push('User-Agent',USER_AGENT)
   if (!request.headers.some(([name])=>/^accept$/i.test(name))) headers.push('Accept','*/*')
   if (!request.headers.some(([name])=>/^host$/i.test(name))) headers.push('Host',url.host)
-  if (request.body !== null &&
+  const body = request.bytes ? Buffer.from(request.bytes) : request.body
+  if (body !== null &&
       !request.headers.some(([name])=>/^(content-length|transfer-encoding)$/i.test(name))) {
-    headers.push('Content-Length', String(Buffer.byteLength(request.body)))
+    headers.push('Content-Length', String(Buffer.byteLength(body)))
   }
   if (!request.headers.some(([name])=>/^(accept-encoding|range)$/i.test(name))) {
     headers.push('Accept-Encoding','gzip, br, deflate')
   }
-  if (Buffer.byteLength(JSON.stringify(request)) > LIMIT) throw Error('Request exceeds 16 MiB.')
+  if (Buffer.byteLength(request.url)+Buffer.byteLength(JSON.stringify(request.headers))+(body==null?0:Buffer.byteLength(body)) > LIMIT) throw Error('Request exceeds 16 MiB.')
   const began = performance.now()
   // A single deadline covers DNS, connection, and response streaming.
   const signal = AbortSignal.timeout(60_000)
@@ -83,7 +86,7 @@ async function send(request) {
       consume(incoming,began).then(resolve,reject)
     })
     outgoing.on('error',error=>{res?.destroy();reject(error)})
-    outgoing.end(request.body ?? undefined)
+    outgoing.end(body ?? undefined)
   })
 }
 
@@ -150,14 +153,18 @@ export async function run(args, output = console) {
   const selected = prefix ? entries.filter(({path})=>path.length>prefix.length&&prefix.every((part,i)=>path[i]===part)) : entries
   if (!selected.length) throw Error('No requests matched.')
   if (options.list) {
-    const rows = selected.map(({path,request})=>({path:path.join(' / '),method:request.method,url:request.url}))
+    const rows = selected.map(({path,request})=>({path:path.join(' / '),method:request.method,url:redactUrl(request.url,secretValues(request))}))
     output.log(options.json ? JSON.stringify(rows,null,2) : rows.map(r=>r.method+' '+r.url+'  '+r.path).join('\n'))
     return 0
   }
   const log = options.json ? ()=>{} : output.log.bind(output)
   let environment = {}
   if (options.env !== undefined) {
-    const environments = await jsonFile(join(workspace,'.pmlite','local.json'),{})
+    let environments = await jsonFile(join(workspace,'.pmlite','local.json'),{})
+    if(isVault(environments)){
+      if(!process.env.RSMAN_VAULT_PASSWORD)throw Error('Set RSMAN_VAULT_PASSWORD to unlock the environment vault, or omit --env and inject overrides with --env-file.')
+      environments=(await unlockVault(environments,process.env.RSMAN_VAULT_PASSWORD)).data
+    }
     if (!Object.hasOwn(environments,options.env) || !object(environments[options.env])) throw Error('Unknown environment: '+options.env)
     environment = environments[options.env]
   }
@@ -175,17 +182,18 @@ export async function run(args, output = console) {
     const finish = chains.begin(scope,captureNames(item.request))
     const run = {path:item.path,elapsed:0,results:[]}
     try{
-      const response = await send(build(resolveRequest(item.request,env)))
+      const resolved = resolveRequest(item.request,env)
+      const response = await send(build(resolved))
       run.elapsed = response.elapsed
-      run.response = response
+      run.response = safeResponse(response,secretValues(resolved,env),env)
       const {results,values} = await evaluate(item.request,response,{runScript})
       const code = Number(response.status.split(' ')[0])
       if (!(item.request.assertions??[]).some(check=>check.target==='status')) {
         results.unshift({name:'HTTP response',state:code>=200&&code<400?'pass':'fail',detail:'HTTP '+response.status})
       }
-      run.results=results
+      run.results=results.map(result=>({...result,name:redactText(result.name,secretValues(resolved,env)),detail:redactText(result.detail,secretValues(resolved,env))}))
       if (!results.some(result=>result.state==='fail')) finish(values)
-    }catch(error){run.results.push({name:'Request',state:'fail',detail:error.message??String(error)})}
+    }catch(error){run.results.push({name:'Request',state:'fail',detail:redactText(error.message??String(error),secretValues(item.request,env))})}
     runs.push(run)
     const failed = run.results.some(result=>result.state==='fail')
     log((failed?'FAIL':'PASS')+' '+run.path.join(' / ')+' ('+run.elapsed+' ms)')

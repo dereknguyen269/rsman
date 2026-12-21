@@ -1,3 +1,5 @@
+import {createVault,sealVault,unlockVault,isVault,isEnvironmentMap} from './vault.mjs'
+import {safeRequest,safeResponse,safeCurl,secretValues,redactText,REDACTED} from './privacy.mjs'
 import {captureNames,evaluate} from './checks.mjs'
 import {ChainVariables} from './chain.mjs'
 import {renderTests} from './test-editor.mjs'
@@ -100,7 +102,7 @@ function tabCountsFor(){
     Params:r.params.filter(p=>p.on&&p.key).length,
     Headers:r.headers.filter(h=>h.on&&h.key).length,
     Auth:r.auth!=='None'?'●':'',
-    Body:r.type==='None'?'':r.type==='Form'?r.form.filter(f=>f.on&&f.key).length:(r.body?'●':''),
+    Body:r.type==='None'?'':r.type==='Form'?r.form.filter(f=>f.on&&f.key).length:r.type==='Multipart'?(r.multipart??[]).filter(f=>f.on&&f.key).length:(r.body?'●':''),
     Tests:(r.assertions?.length||0)+(r.captures?.length||0)
   }
 }
@@ -208,9 +210,41 @@ function render(){
     reveal.onclick=()=>{secret.type=secret.type==='password'?'text':'password';reveal.textContent=secret.type==='password'?'Show':'Hide';reveal.setAttribute('aria-label',(secret.type==='password'?'Show':'Hide')+' credential');secret.focus()}
     if(r.auth==='API key'){authLabel('Location');select(element(line,'select'),'location',['Header','Query'])}
   }else if(tab==='Body'){
-    select(element(element(main,'section'),'select'),'type',['None','JSON','Form','Raw'])
-    if(r.type==='None'){const hint=element(main,'p','This request has no body. Choose JSON, Form or Raw to add one.');hint.className='empty-hint'}
+    select(element(element(main,'section'),'select'),'type',['None','JSON','Form','Multipart','Raw'])
+    if(r.type==='None'){const hint=element(main,'p','This request has no body. Choose JSON, Form, Multipart or Raw to add one.');hint.className='empty-hint'}
     else if(r.type==='Form'){element(main,'small','application/x-www-form-urlencoded');table('form')}
+    else if(r.type==='Multipart'){
+      const request=r, list=r.multipart??=[]
+      element(main,'p','Text fields and local files. File contents are kept only in this tab; reselect files after reopening. Maximum total request: 16 MiB.').className='empty-hint'
+      for(const item of list){
+        const line=element(main,'div');line.className='row'
+        const check=element(line,'input');check.type='checkbox';check.checked=item.on;check.setAttribute('aria-label','Enabled')
+        check.onchange=()=>{item.on=check.checked;scheduleStateRefresh()}
+        field(line,item,'key','Field name')
+        const kind=element(line,'select')
+        for(const k of ['text','file'])kind.add(new Option(k,k))
+        kind.value=item.kind??'text';kind.setAttribute('aria-label','Field type')
+        kind.onchange=()=>{item.kind=kind.value;delete item.content;delete item.filename;delete item.mime;item.value='';render()}
+        const remove=element(line,'button','×');remove.type='button';remove.setAttribute('aria-label','Remove field')
+        remove.onclick=()=>{list.splice(list.indexOf(item),1);render()}
+        const value=element(main,'div')
+        if(item.kind==='file'){
+          const file=element(value,'input');file.type='file';file.setAttribute('aria-label','Choose file for '+item.key)
+          if(item.filename)element(value,'small',item.filename)
+          file.onchange=async()=>{
+            const chosen=file.files[0];if(!chosen)return
+            if(chosen.size+list.reduce((sum,part)=>sum+(part===item?0:part.content?.byteLength??0),0)>16*1024*1024){toast('File exceeds 16 MiB','error');return}
+            try{
+              const content=new Uint8Array(await chosen.arrayBuffer())
+              if(!list.includes(item))return
+              Object.assign(item,{filename:chosen.name,mime:chosen.type,content})
+              if(r===request)render()
+            }catch{toast('Could not read file','error')}
+          }
+        }else field(value,item,'value','Value')
+      }
+      button(main,'＋ Add multipart field',()=>{list.push({key:'',value:'',on:true,kind:'text'});render()})
+    }
     else if(r.type!=='None'){
       const tools=element(main,'div')
       tools.className='body-tools'
@@ -260,12 +294,12 @@ url.onpaste=e=>{
 }
 function show(exporting){
   try{
-    box.value=exporting?curl(resolved()):''
+    box.value=exporting?exportCurl():''
     box.readOnly=exporting
     box.placeholder=exporting?'':'Paste a cURL command, e.g.\ncurl https://api.example.com -H "Accept: application/json"'
     dialog.querySelector('h2').textContent=exporting?'Export as cURL':'Import cURL'
     dialog.setAttribute('aria-label',exporting?'Export as cURL':'Import cURL')
-    $('dialog p').textContent=exporting?'Includes credentials. Review before sharing.':''
+    $('dialog p').textContent=exporting?'Credentials and sensitive fields are redacted. Review the remaining command before sharing.':''
     $('#apply').textContent=exporting?'Copy':'Import'
     dialog.showModal();box.select()
   }catch(err){$('#error').textContent=err.message}
@@ -281,7 +315,7 @@ $('#apply').onclick=async()=>{
         box.focus();box.select()
         if(!document.execCommand('copy'))throw Error('Press Command+C or Ctrl+C to copy the selected command.')
       }
-      toast('cURL copied — it includes resolved credentials','info')
+      toast('Redacted cURL copied','info')
     }
     else load(box.value)
     dialog.close()
@@ -340,7 +374,7 @@ const scriptAccess={enabled:()=>scriptEnabled,set:value=>{scriptEnabled=value}}
 function effectiveEnvironment(scope=env.value){return chains.values(scope,envs[scope])}
 function saveDrafts(){ // unsaved scratch tabs survive a reload; tabs opened from a saved request are not kept
  if(!ready)return
- try{localStorage.setItem('rsman.drafts',JSON.stringify({tabs:tabs.filter(t=>!t.source).map(t=>({name:t.name,r:t.r,response:t.response&&JSON.stringify(t.response).length<500000?t.response:null})),active:Math.max(0,tabs.filter(t=>!t.source).indexOf(current))}))}catch{}
+ try{localStorage.setItem('rsman.drafts.v2',JSON.stringify({tabs:tabs.filter(t=>!t.source).map(t=>({name:redactText(t.name,secretValues(t.r,effectiveEnvironment())),r:safeRequest(t.r,effectiveEnvironment(),{draft:true})})),active:Math.max(0,tabs.filter(t=>!t.source).indexOf(current))}))}catch{}
 }
 function refreshFooter(){
  const footerEnv=$('#footerEnv'),footerState=$('#footerState')
@@ -379,6 +413,7 @@ function setSidebar(open){
  try{localStorage.setItem('rsman.sidebar',open?'1':'0')}catch{}
 }
 function resolved(){return resolve(r,effectiveEnvironment(),env.value)}
+function exportCurl(){return safeCurl(resolved(),effectiveEnvironment())}
 function button(parent,label,fn){
  const b=element(parent,'button',label)
  b.onclick=async()=>{try{await fn()}catch(e){$('#error').textContent=(e.message??String(e))}}
@@ -407,7 +442,8 @@ function openTab(name,request=blank(),source=null){
  tabs.push(t);activate(t)
 }
 function isDirtyTab(t){
- return JSON.stringify(t.r)!==JSON.stringify(t.source?.request??blank())
+ const fingerprint=request=>JSON.stringify(request,(key,value)=>key==='content'&&value instanceof Uint8Array?'file:'+value.byteLength:value)
+ return fingerprint(t.r)!==fingerprint(t.source?.request??blank())
 }
 function displayTabName(t){
  if(t.source)return t.name
@@ -689,7 +725,7 @@ $('#collectionForm').onsubmit=event=>{
    const renamed={...item,name}
    return submitCollection(items=>({next:editItem(items,item,renamed),commit:()=>updateSource(item,renamed)}))
  }
- const created=mode==='save'?{name,request:structuredClone(sourceTab.r)}:{name,items:[]}
+ const created=mode==='save'?{name,request:safeRequest(sourceTab.r,effectiveEnvironment())}:{name,items:[]}
  return submitCollection(items=>({
    next:addItem(items,parent,created),
    commit:mode==='save'?()=>{sourceTab.source=created;sourceTab.name=name}:null
@@ -723,14 +759,16 @@ function handler(id,fn){
 }
 handler('#folder',()=>openCollectionDialog('new'))
 function checkSecrets(){
- const values=[r.secret,...r.headers.filter(h=>/authorization|cookie|api.key/i.test(h.key)).map(h=>h.value)]
- return !values.some(s=>s&&!s.includes('{{'))||ask('This saves plaintext credentials to collections.json. Continue?',undefined,{title:'Save plaintext credentials?',confirmLabel:'Save anyway',danger:true})
+ const sanitized=safeRequest(r,effectiveEnvironment())
+ if(JSON.stringify(sanitized).includes(REDACTED)||r.type==='Raw'||r.testScript)
+   return ask('Recognized credentials will be redacted. Raw bodies and scripts may still contain secrets; review them before committing. Use environment variables for credentials.',undefined,{title:'Review saved request',confirmLabel:'Save template'})
+ return true
 }
 handler('#save',async()=>{if(await checkSecrets())openCollectionDialog('save')})
 handler('#update',async()=>{
  if(!current.source||!await checkSecrets())return
  const original=current.source
- const updated={...original,request:structuredClone(r)}
+ const updated={...original,request:safeRequest(r,effectiveEnvironment())}
  await saveTree(items=>({next:editItem(items,original,updated),commit:()=>updateSource(original,updated)}))
 })
 function choices(value){
@@ -745,9 +783,52 @@ function selectEnvironment(value){
 }
 env.onchange=()=>selectEnvironment(env.value)
 
+let vaultSession=null,vaultEnvelope=null
+function vaultPassword(create){
+ const dialog=$('#vaultDialog'), form=$('#vaultForm'), password=$('#vaultPassword'), confirm=$('#vaultConfirm')
+ $('#vaultTitle').textContent=create?'Create environment vault':'Unlock environment vault'
+ $('#vaultHint').textContent=create?'Encrypt all environment values on this device. Use at least 12 characters. There is no password recovery.':'Enter your passphrase to access saved environments.'
+ password.value='';confirm.value='';confirm.required=create
+ $('#vaultConfirmRow').hidden=!create
+ password.minLength=create?12:1
+ $('#vaultProblem').textContent=''
+ dialog.returnValue=''
+ return new Promise((resolve,reject)=>{
+   form.onsubmit=e=>{
+     e.preventDefault()
+     if(create&&password.value!==confirm.value){$('#vaultProblem').textContent='Passphrases do not match.';return}
+     const value=password.value;password.value='';confirm.value='';dialog.close('ok');resolve(value)
+   }
+   dialog.addEventListener('close',()=>{password.value='';confirm.value='';if(dialog.returnValue!=='ok')reject(Error('Vault remains locked.'))},{once:true})
+   dialog.showModal();password.focus()
+ })
+}
+$('#vaultCancel').onclick=()=>$('#vaultDialog').close()
+async function openVault(prefs){
+ const encrypted=isVault(prefs)
+ if(!encrypted&&!isEnvironmentMap(prefs))throw Error('Unsupported or damaged environment vault. No data was overwritten.')
+ const password=await vaultPassword(!encrypted)
+ if(encrypted){
+   const unlocked=await unlockVault(prefs,password)
+   vaultSession=unlocked.session;envs=unlocked.data
+ }else{
+   const session=await createVault(password)
+   const sealed=await sealVault(session,prefs)
+   await api('prefs',JSON.stringify(sealed)+'\n')
+   vaultSession=session;vaultEnvelope=sealed;envs=prefs
+ }
+}
+
 async function saveEnv(next,selected=env.value||Object.keys(next)[0],announce=true){
  if(!ready)throw Error('Workspace unavailable')
- await api('prefs',JSON.stringify(next,null,2)+'\n')
+ if(!vaultSession){
+   if(Object.keys(vaultEnvelope??{}).length)throw Error('Unlock the existing vault before editing environments.')
+   const password=await vaultPassword(true)
+   vaultSession=await createVault(password)
+ }
+ const sealed=await sealVault(vaultSession,next)
+ await api('prefs',JSON.stringify(sealed)+'\n')
+ vaultEnvelope=sealed
  for(const name of Object.keys(envs)){
    if(!Object.hasOwn(next,name)||JSON.stringify(next[name])!==JSON.stringify(envs[name]))chains.clear(name)
  }
@@ -756,7 +837,8 @@ async function saveEnv(next,selected=env.value||Object.keys(next)[0],announce=tr
  if(announce)toast('Environments saved')
 }
 const openEnvironmentEditor=createEnvironmentEditor({save:saveEnv,ask,toast,apply:(key,value)=>{const n=applyVariable(r,key,value);if(n)render();return n}})
-function manageEnvironments(addVariable=false){
+async function manageEnvironments(addVariable=false){
+ if(!vaultSession&&Object.keys(vaultEnvelope??{}).length){try{await openVault(vaultEnvelope);choices(localStorage.getItem('rsman.environment')??'')}catch(e){toast(e.message??String(e),'error');return}}
  if(!ready)throw Error('Wait for the workspace to load before editing environments.')
  showPage('envs')
  openEnvironmentEditor(envs,env.value,addVariable)
@@ -874,7 +956,8 @@ confirmImport.onclick=async()=>{
    await queue.catch(()=>{})
    if(environment)await saveEnv({...envs,[environment]:variables},undefined,false)
    if(folder){
-     const next=[...folders,folder]
+     const sanitize=entry=>entry.items?{...entry,items:entry.items.map(sanitize)}:{...entry,request:safeRequest(entry.request,variables)}
+     const next=[...folders,sanitize(folder)]
      try{await writeCollections(next)}
      catch(e){
        if(environment){
@@ -932,6 +1015,7 @@ handler('#send',async()=>{
  const environment=effectiveEnvironment(scope)
  const saveCaptures=chains.begin(scope,captureNames(copy))
  const request=build(resolve(copy,environment,scope))
+ if(request.bytes)request.bytes=Array.from(request.bytes)
  const runScripts=scriptEnabled
  clearResponseSearch()
  t.busy=true;t.testResults=[];t.response=null;t.responseError=null
@@ -1052,25 +1136,28 @@ async function copyText(text){
 }
 handler('#copyResponse',async()=>{
  if(!current?.response)return
+ const safe=safeResponse(current.response,secretValues(current.r,effectiveEnvironment()),effectiveEnvironment())
  const text=current.responseTab==='Headers'
-   ?[current.response.statusLine,...current.response.headers].join('\n')
-   :current.response.body
+   ?[safe.statusLine,...safe.headers].join('\n')
+   :safe.body
  await copyText(text)
- toast('Response copied')
+ toast(safe.body===REDACTED?'Non-JSON response omitted from safe export':'Redacted response copied')
 })
 handler('#saveResponse',async()=>{
  if(!current?.response)return
  const isJson=current.response.headers.some(line=>/^content-type:.*(?:\/|\+)json\b/i.test(line))
  const slug=(displayTabName(current)||'response').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'response'
  const filename=slug+(isJson?'.json':'.txt')
+ const body=safeResponse(current.response,secretValues(current.r,effectiveEnvironment()),effectiveEnvironment()).body
+ if(body===REDACTED){toast('Non-JSON response omitted from safe export. Copy selected text manually if you have reviewed it.','info');return}
  if(invoke){
    try{
-     const path=await invoke('save_response',{filename,content:current.response.body})
+     const path=await invoke('save_response',{filename,content:body})
      if(path)toast('Saved response to '+path)
    }catch(e){toast('Could not save response: '+(e.message??String(e)),'error')}
    return
  }
- const blob=new Blob([current.response.body],{type:isJson?'application/json':'text/plain'})
+ const blob=new Blob([body],{type:isJson?'application/json':'text/plain'})
  const link=document.createElement('a')
  link.href=URL.createObjectURL(blob)
  link.download=filename
@@ -1153,7 +1240,7 @@ function paletteCommands(){
    ['Toggle sidebar',mod+'B',()=>setSidebar(document.querySelector('.workspace').classList.contains('no-sidebar'))],
    ['Cycle theme: '+themeMode,'',()=>cycleTheme()],
    ['Copy response body','',()=>{$('#copyResponse').click()}],
- ['Copy request as cURL','',async()=>{try{await copyText(curl(resolved()));toast('cURL copied — it includes resolved credentials','info')}catch(err){showError(err)}}],
+ ['Copy request as cURL','',async()=>{try{await copyText(exportCurl());toast('Redacted cURL copied','info')}catch(err){showError(err)}}],
    ['Clear captured variables','',()=>{chains.clear(env.value);$('#status').textContent='Captured variables cleared';refreshFooter();toast('Captured variables cleared','info')}]
  ]
  entries.push(...commands.map(([label,meta,run])=>({group:'Command',label,meta,run})))
@@ -1268,7 +1355,7 @@ paneResize.onkeydown=event=>{
 const settings=$('#settingsDialog')
 function openSettings(){$('#settingsTheme').value=themeMode;settings.showModal()}
 $('#settingsTheme').onchange=ev=>applyTheme(ev.target.value)
-$('#clearDrafts').onclick=()=>{try{localStorage.removeItem('rsman.drafts')}catch{};toast('Saved drafts cleared. Open tabs stay until you close them.','info')}
+$('#clearDrafts').onclick=()=>{try{localStorage.removeItem('rsman.drafts.v2');localStorage.removeItem('rsman.drafts')}catch{};toast('Saved drafts cleared. Open tabs stay until you close them.','info')}
 $('#installCli').onclick=async()=>{try{const f=await window.__TAURI__.core.invoke('install_cli');$('#cliHint').textContent='Installed '+f+'. Make sure its folder is on your PATH.'}catch(e){toast('Install failed: '+(e.message??e),'error')}}
 $('#settingsClose').onclick=()=>settings.close()
 window.__TAURI__?.event?.listen('open-settings',openSettings)
@@ -1278,16 +1365,18 @@ try{applyTheme(localStorage.getItem('rsman.theme')||'system')}catch{applyTheme('
 try{setSidebar(localStorage.getItem('rsman.sidebar')!=='0')}catch{setSidebar(true)}
 {
  let saved=null
- try{saved=JSON.parse(localStorage.getItem('rsman.drafts'))}catch{}
+ try{saved=JSON.parse(localStorage.getItem('rsman.drafts.v2')??localStorage.getItem('rsman.drafts'))}catch{}
+ try{localStorage.removeItem('rsman.drafts');localStorage.removeItem('rsman.loadRuns')}catch{}
  const drafts=saved?.tabs?.filter(d=>d?.r&&typeof d.r==='object')??[]
- if(drafts.length){for(const d of drafts){openTab(d.name||'Untitled',{...blank(),...d.r});if(d.response)tabs[tabs.length-1].response=d.response};activate(tabs[Math.min(saved.active||0,tabs.length-1)])}
+ if(drafts.length){for(const d of drafts){openTab(d.name||'Untitled',{...blank(),...safeRequest(d.r,{}, {draft:true})})};activate(tabs[Math.min(saved.active||0,tabs.length-1)])}
  else openTab('Untitled')
 }
 try{
  await loadCollections()
  const prefs=JSON.parse(await api('local'))
- envs=Array.isArray(prefs)?{}:prefs
+ vaultEnvelope=prefs
+ if(Object.keys(prefs).length){try{await openVault(prefs)}catch(e){toast(e.message??String(e),'error')}}
  let selected=''
  try{selected=localStorage.getItem('rsman.environment')??''}catch{}
- choices(selected);drawTree();ready=true
+ if(vaultSession||!Object.keys(prefs).length)choices(selected);else env.replaceChildren(new Option('Vault locked',''));drawTree();ready=true;saveDrafts()
 }catch(e){$('#error').textContent='Cannot open workspace. '+(e.message??String(e))}

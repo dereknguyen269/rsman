@@ -17,24 +17,26 @@ export function validate({stages, p95, errorRate}, count = 1) {
     if (!Number.isInteger(target) || target < 0 || target > 1000) throw Error('Users per stage must be 0–1000')
     total += seconds; peak = Math.max(peak, target)
   }
+  if (peak === 0) throw Error('At least one stage must have a user')
   if (total > 3600) throw Error('Total duration is limited to 1 hour')
   if (peak * count > 1000) throw Error(`${count} requests × ${peak} users is ${peak * count}; keep the total at 1000 or less`)
-  if (p95 != null && !(p95 > 0)) throw Error('Slow limit must be above 0 ms')
-  if (errorRate != null && !(errorRate >= 0 && errorRate <= 100)) throw Error('Error limit must be 0–100%')
+  if (p95 != null && !(Number.isFinite(p95) && p95 > 0)) throw Error('Slow limit must be above 0 ms')
+  if (errorRate != null && !(Number.isFinite(errorRate) && errorRate >= 0 && errorRate <= 100)) throw Error('Error limit must be 0–100%')
 }
 
 // requests: resolved [{method,url,headers,body}]. Each runs as its own k6 scenario, all at the same time.
 export function k6Script(requests, scenario) {
   if (!Array.isArray(requests)) requests = [requests]
   validate(scenario, requests.length)
+  if(requests.some(r=>r.bytes))throw Error('Multipart load tests are not supported yet. Send multipart requests in the request editor.')
   const {stages, p95, errorRate} = scenario, many = requests.length > 1, thresholds = {}
   const ids = requests.map((_, i) => 'r' + (i + 1))
   if (!many) {
     if (p95 != null) thresholds.http_req_duration = [`p(95)<${p95}`]
-    if (errorRate != null) thresholds.http_req_failed = [`rate<${errorRate / 100}`]
+    if (errorRate != null) thresholds.http_req_failed = [`rate<=${errorRate / 100}`]
   } else for (const id of ids) { // a threshold is what makes k6 export the per-request sub-metrics
     thresholds[`http_req_duration{req:${id}}`] = [p95 != null ? `p(95)<${p95}` : 'max>=0']
-    thresholds[`http_req_failed{req:${id}}`] = [errorRate != null ? `rate<${errorRate / 100}` : 'rate>=0']
+    thresholds[`http_req_failed{req:${id}}`] = [errorRate != null ? `rate<=${errorRate / 100}` : 'rate>=0']
     thresholds[`http_reqs{req:${id}}`] = ['count>=0']
   }
   const steps = stages.map(({seconds, target}) => ({duration: seconds + 's', target}))
@@ -56,17 +58,20 @@ ${ids.map((id, i) => `export function ${id}(){run(${i})}`).join('\n')}
 // Turns k6's --summary-export JSON into plain numbers, a verdict and short findings.
 // names: labels of the requests in order; when more than one, rows has one entry per request.
 export function summarize(json, names = []) {
-  const m = (typeof json === 'string' ? JSON.parse(json) : json).metrics ?? {}
+  const data = typeof json === 'string' ? JSON.parse(json) : json
+  // Legacy --summary-export uses flat metrics with boolean "true" meaning
+  // crossed; handleSummary/newer summaries may use values and {ok:boolean}.
+  const m = Object.fromEntries(Object.entries(data.metrics??{}).map(([key,metric])=>[key,{...metric,...(metric.values??{})}]))
   const latencyOf = d => ({min: d?.min ?? 0, avg: d?.avg ?? 0, med: d?.med ?? 0, p90: d?.['p(90)'] ?? 0, p95: d?.['p(95)'] ?? 0, max: d?.max ?? 0})
   const requests = m.http_reqs?.count ?? 0
-  const failed = (m.http_req_failed?.value ?? 0) * 100
-  const checks = m.checks ? m.checks.value * 100 : null
+  const failed = (m.http_req_failed?.value ?? m.http_req_failed?.rate ?? 0) * 100
+  const checks = m.checks ? (m.checks.value ?? m.checks.rate ?? 0) * 100 : null
   const label = metric => { const id = /\{req:(r\d+)\}/.exec(metric)?.[1]; return id && names.length > 1 ? names[+id.slice(1) - 1] : '' }
-  const crossed = Object.entries(m).flatMap(([metric, v]) => Object.entries(v.thresholds ?? {}).filter(([, bad]) => bad).map(([name]) => (label(metric) ? label(metric) + ': ' : '') + name))
+  const crossed = Object.entries(m).flatMap(([metric, v]) => Object.entries(v.thresholds ?? {}).filter(([, outcome]) => outcome === true || outcome?.ok === false).map(([name]) => (label(metric) ? label(metric) + ': ' : '') + name))
   const latency = latencyOf(m.http_req_duration)
   const rows = names.length > 1 ? names.map((name, i) => {
     const id = `{req:r${i + 1}}`, c = m['http_reqs' + id]
-    return {name, requests: c?.count ?? 0, rps: c?.rate ?? 0, failed: (m['http_req_failed' + id]?.value ?? 0) * 100, latency: latencyOf(m['http_req_duration' + id])}
+    return {name, requests: c?.count ?? 0, rps: c?.rate ?? 0, failed: (m['http_req_failed' + id]?.value ?? m['http_req_failed' + id]?.rate ?? 0) * 100, latency: latencyOf(m['http_req_duration' + id])}
   }) : []
   const notes = []
   if (!requests) notes.push('No requests completed.')
@@ -79,7 +84,8 @@ export function summarize(json, names = []) {
     for (const x of rows) if (x.failed) notes.push(`${x.name}: ${pct(x.failed)} failed.`)
   }
   for (const name of crossed) notes.push(`Limit broken: ${name}.`)
-  const status = !requests || crossed.length || failed >= 5 ? 'fail' : failed > 0 ? 'warn' : 'pass'
+  if(data.thresholdFailed && !crossed.length)notes.push('k6 reported a failed threshold.')
+  const status = !requests || rows.some(row=>!row.requests) || crossed.length || data.thresholdFailed ? 'fail' : failed > 0 ? 'warn' : 'pass'
   return {status, requests, rps: m.http_reqs?.rate ?? 0, failed, checks, iterations: m.iterations?.count ?? 0, vusMax: m.vus_max?.value ?? 0, latency, rows, notes}
 }
 // Change from a previous summary to this one; bad = got worse (slower, less throughput, more failures)

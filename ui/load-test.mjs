@@ -1,8 +1,9 @@
+import {redactUrl,secretValues,redactText} from './privacy.mjs'
 import {TEMPLATES, k6Script, summarize, compareRuns, ms, pct} from './k6.mjs'
 import {icon} from './icons.mjs'
 import {resultPng} from './load-export.mjs'
 
-const KEY = 'rsman.loadRuns', MAX_RUNS = 30
+const KEY = 'rsman.loadRuns.v2', MAX_RUNS = 30
 const $ = s => document.querySelector(s)
 function el(tag, text = '', cls = '', parent) {
   const e = document.createElement(tag)
@@ -252,8 +253,8 @@ export function createLoadTest({invoke, targets, build, envName}) {
     }, 250)
     let text = ''
     try {
-      const summary = summarize(await invoke('k6_run', {script, requestId: runId}), chosen.map(t => t.name))
-      const meta = {requests: chosen.map(t => ({name: t.name, method: t.request.method, url: t.request.url}))}
+      const summary = summarize(await invoke('k6_run', {script, requestId: runId}), chosen.map(t => redactText(t.name,secretValues(t.request))))
+      const meta = {requests: chosen.map(t => ({name: redactText(t.name,secretValues(t.request)), method: t.request.method, url: redactUrl(t.request.url,secretValues(t.request))}))}
       const previous = previousOf(meta.requests)
       saveRuns([{id: runId, at: Date.now(), ...meta, template, scenario, summary}, ...loadRuns()])
       showResult(summary, {...meta, previous}); text = 'Finished.'

@@ -1,0 +1,87 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {createVault,sealVault,unlockVault,isVault} from './ui/vault.mjs'
+import {safeRequest,safeCurl,safeResponse,redactUrl,REDACTED} from './ui/privacy.mjs'
+import {blank,build,sync} from './ui/request.mjs'
+import {resolve,postman} from './ui/workspace.mjs'
+import {multipartBody} from './ui/multipart.mjs'
+import {k6Script,summarize,validate} from './ui/k6.mjs'
+
+test('vault round trip, fresh nonces, wrong passwords and tampering fail closed',async()=>{
+ const data={Dev:{token:'synthetic-token-123',base:'https://example.test'}}
+ const password='synthetic passphrase for testing'
+ const session=await createVault(password)
+ const a=await sealVault(session,data),b=await sealVault(session,data)
+ assert.ok(isVault(a))
+ assert.notEqual(a.iv,b.iv)
+ assert.notEqual(a.ciphertext,b.ciphertext)
+ assert.ok(!JSON.stringify(a).includes(data.Dev.token))
+ assert.deepEqual((await unlockVault(a,password)).data,data)
+ await assert.rejects(()=>unlockVault(a,'incorrect passphrase'),/Could not unlock/)
+ const modified={...a,ciphertext:(a.ciphertext[0]==='a'?'b':'a')+a.ciphertext.slice(1)}
+ await assert.rejects(()=>unlockVault(modified,password),/Could not unlock/)
+ await assert.rejects(()=>createVault('short'),/12 characters/)
+})
+test('drafts omit file contents, scripts, raw bodies and recognized literal secrets',()=>{
+ const request={...blank(),auth:'Bearer',secret:'synthetic-token-123',type:'Raw',body:'sensitive body',testScript:'sensitive code',headers:[{key:'Authorization',value:'Bearer another-secret',on:false}],multipart:[{on:true,key:'upload',kind:'file',filename:'secret.txt',content:new Uint8Array([3,8,9])}],form:[{on:false,key:'password',value:'test-password'}]}
+ sync(request,'https://example.test?access_token=synthetic-token-123&user=normal')
+ const persisted=safeRequest(request,{}, {draft:true}), text=JSON.stringify(persisted)
+ for(const secret of ['synthetic-token-123','another-secret','secret.txt','test-password','sensitive body','sensitive code','content'])assert.ok(!text.includes(secret),secret)
+ assert.ok(text.includes('normal'))
+ assert.equal(persisted.secret,REDACTED)
+ assert.throws(()=>build(persisted),/redacted/)
+ assert.equal(safeRequest({...blank(),secret:'{{apiToken}}'}).secret,'{{apiToken}}')
+})
+test('safe cURL and response exports redact auth, encoded URL tokens, JSON and cookies',()=>{
+ const request={...blank(),method:'POST',url:'https://example.test/path?access_token=abc%26def',auth:'Basic',key:'user',secret:'synthetic-passphrase',type:'JSON',body:'{"password":"other-passphrase","name":"safe"}'}
+ const text=safeCurl(request)
+ for(const secret of ['abc%26def','synthetic-passphrase','other-passphrase',btoa('user:synthetic-passphrase')])assert.ok(!text.includes(secret),secret)
+ assert.match(text,/safe/)
+ const api={...blank(),url:'https://example.test',auth:'API key',key:'custom',secret:'x',location:'Query'}
+ assert.ok(!safeCurl(api).includes('custom=x'))
+ const out=safeResponse({headers:['Set-Cookie: session=synthetic-cookie'],body:'{"nested":{"refreshToken":"sensitive"},"ok":true}'})
+ assert.ok(!JSON.stringify(out).includes('synthetic-cookie'))
+ assert.ok(!out.body.includes('sensitive'))
+ assert.equal(safeResponse({headers:[],body:'arbitrary raw body'}).body,REDACTED)
+ assert.equal(redactUrl('https://user:pass@example.test/?api_key=abc'),'https://[REDACTED]@example.test/?api_key='+REDACTED)
+})
+test('multipart uses an exact binary body, generated boundary, repeated fields and file name',()=>{
+ const request={...blank(),url:'https://example.test',method:'POST',type:'Multipart',multipart:[
+   {on:true,key:'name',kind:'text',value:'{{value}}'},
+   {on:true,key:'name',kind:'text',value:'other'},
+   {on:false,key:'ignored',kind:'text',value:'ignore'},
+   {on:true,key:'upload',kind:'file',filename:'bytes.bin',content:new Uint8Array([0,255,42]),mime:'application/octet-stream'}
+ ]}
+ const wire=build(resolve(request,{value:'hello'}))
+ const boundary=wire.headers.find(([name])=>name==='Content-Type')[1].split('boundary=')[1]
+ const body=Buffer.from(wire.bytes)
+ assert.ok(body.includes(Buffer.from([0,255,42])))
+ assert.ok(body.includes(Buffer.from('name="name"\r\n\r\nhello')))
+ assert.ok(body.includes(Buffer.from('filename="bytes.bin"')))
+ assert.ok(body.toString().endsWith('--'+boundary+'--\r\n'))
+ assert.ok(!body.includes(Buffer.from('ignored')))
+ assert.throws(()=>build({...request,headers:[{key:'Content-Type',value:'wrong',on:true}]}),/Remove manually/)
+ assert.throws(()=>build(safeRequest({...request,multipart:[request.multipart[3]]})),/Choose a local file/)
+ assert.throws(()=>multipartBody([{key:'bad\r\nX',on:true,value:'a'}]),/line breaks/)
+ assert.throws(()=>multipartBody([{key:'large',on:true,kind:'file',filename:'large',content:new Uint8Array(16*1024*1024)}]),/16 MiB/)
+})
+test('Postman multipart imports text and requires locally selected files',()=>{
+ const source={info:{name:'Uploads',schema:'https://schema.getpostman.com/json/collection/v2.1.0/collection.json'},item:[{name:'upload',request:{method:'POST',url:'https://example.test',body:{mode:'formdata',formdata:[{key:'text',value:'hello'},{key:'file',type:'file',src:'/home/private.txt'}]}}}]}
+ const result=postman(source)
+ assert.equal(result.folder.items[0].request.type,'Multipart')
+ assert.match(result.warnings.join(' '),/selected locally/)
+ assert.ok(!JSON.stringify(result).includes('/home/private.txt'))
+})
+test('k6 inclusive 0% and 100% limits, explicit threshold outcome and incomplete runs',()=>{
+ const req={method:'GET',url:'https://example.test',headers:[],body:null}
+ const stages=[{seconds:1,target:1}]
+ assert.match(k6Script(req,{stages,errorRate:0}),/rate<=0/)
+ assert.match(k6Script(req,{stages,errorRate:100}),/rate<=1/)
+ assert.throws(()=>validate({stages:[{seconds:1,target:0}]}),/at least one/i)
+ assert.throws(()=>validate({stages,p95:Infinity}),/Slow limit/)
+ const metrics={http_reqs:{values:{count:3,rate:3}},http_req_failed:{values:{rate:0},thresholds:{'rate<=0':{ok:true}}}}
+ assert.equal(summarize({metrics}).status,'pass')
+ assert.equal(summarize({metrics,thresholdFailed:true}).status,'fail')
+ assert.equal(summarize({metrics:{...metrics,http_req_failed:{value:0,thresholds:{'rate<=0':{ok:false}}}}}).status,'fail')
+ assert.equal(summarize({metrics:{http_reqs:{count:0}}}).status,'fail')
+})
