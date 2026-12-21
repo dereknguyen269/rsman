@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createVault,sealVault,unlockVault,isVault} from './ui/vault.mjs'
-import {safeRequest,safeCurl,safeResponse,redactUrl,REDACTED} from './ui/privacy.mjs'
+import {safeRequest,safeCurl,safeResponse,redactUrl,redactJson,REDACTED} from './ui/privacy.mjs'
 import {blank,build,sync} from './ui/request.mjs'
 import {resolve,postman} from './ui/workspace.mjs'
 import {multipartBody} from './ui/multipart.mjs'
@@ -84,4 +84,14 @@ test('k6 inclusive 0% and 100% limits, explicit threshold outcome and incomplete
  assert.equal(summarize({metrics,thresholdFailed:true}).status,'fail')
  assert.equal(summarize({metrics:{...metrics,http_req_failed:{value:0,thresholds:{'rate<=0':{ok:false}}}}}).status,'fail')
  assert.equal(summarize({metrics:{http_reqs:{count:0}}}).status,'fail')
+})
+
+test('redaction preserves precise numbers and masks every duplicate sensitive JSON key',()=>{
+ const json='{"token":"first-sensitive","token":"{{token}}","id":9007199254740993,"nested":{"password":{"value":"second-sensitive"}}}'
+ const result=redactJson(json)
+ assert.ok(!result.includes('first-sensitive'))
+ assert.ok(!result.includes('second-sensitive'))
+ assert.ok(result.includes('9007199254740993'))
+ assert.ok(result.includes('{{token}}'))
+ assert.doesNotThrow(()=>JSON.parse(result))
 })

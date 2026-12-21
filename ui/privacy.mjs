@@ -34,10 +34,51 @@ export function redactUrl(url,secrets = []) {
   }).join('&')+(hash.length?'#'+redactText(hash.join('#'),secrets):'')
 }
 export function redactJson(text,secrets = []) {
+  // Work on JSON lexemes rather than reserializing a parsed object. That keeps
+  // duplicate keys visible to the redactor and preserves exact large integers.
   try {
-    const original=JSON.parse(text)
-    const sanitized=JSON.parse(text,(key,value)=>sensitive(key)&&!placeholder(value)?REDACTED:typeof value==='string'?redactText(value,secrets):value)
-    return JSON.stringify(original)===JSON.stringify(sanitized)?text:JSON.stringify(sanitized,null,2)
+    JSON.parse(text)
+    const edits=[]
+    let i=0
+    const ws=()=>{while(/\s/.test(text[i]??'')&&i<text.length)i++}
+    const string=()=>{
+      const start=i++
+      while(i<text.length){
+        if(text[i]==='\\'){i+=2;continue}
+        if(text[i++]==='"')break
+      }
+      return {start,end:i,value:JSON.parse(text.slice(start,i))}
+    }
+    const editString=(token,mask)=>{
+      const value=mask&&!placeholder(token.value)?REDACTED:redactText(token.value,secrets)
+      if(value!==token.value)edits.push({start:token.start,end:token.end,value:JSON.stringify(value)})
+    }
+    function value(mask=false,suppress=false){
+      ws()
+      const start=i,ch=text[i]
+      if(ch==='"'){
+        const token=string()
+        if(!suppress)editString(token,mask)
+        return
+      }
+      if(ch==='{'||ch==='['){
+        const object=ch==='{',close=object?'}':']'
+        i++;ws()
+        while(text[i]!==close){
+          let key=''
+          if(object){const token=string();key=token.value;if(!mask&&!suppress)editString(token,false);ws();i++;ws()}
+          value(object&&sensitive(key),mask||suppress);ws()
+          if(text[i]===','){i++;ws()}else break
+        }
+        i++
+      }else{
+        while(i<text.length&&!/[\s,}\]]/.test(text[i]))i++
+      }
+      if(mask&&!suppress)edits.push({start,end:i,value:JSON.stringify(REDACTED)})
+    }
+    value()
+    for(const edit of edits.sort((a,b)=>b.start-a.start))text=text.slice(0,edit.start)+edit.value+text.slice(edit.end)
+    return text
   } catch { return REDACTED }
 }
 function cleanRows(list,secrets) {
