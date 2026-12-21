@@ -8,7 +8,7 @@ import {gzipSync} from 'node:zlib'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import {blank} from './ui/request.mjs'
-import {junit} from './cli/rsman.mjs'
+import {junit, USER_AGENT} from './cli/rsman.mjs'
 import {evaluate} from './ui/checks.mjs'
 import {ChainVariables} from './ui/chain.mjs'
 
@@ -102,6 +102,22 @@ test('captured variables are scoped and superseded by newer sends',()=>{
 test('JUnit escapes names and omits invalid XML characters',()=>{
  assert.match(junit([{path:['A&B'],elapsed:100,results:[{name:'<x>',state:'fail',detail:'invalid\u0000'}]}]),
   /classname="A&amp;B" name="&lt;x&gt;"><failure message="invalid"/)
+})
+
+test('CLI sends User-Agent and Accept defaults unless overridden',async t=>{
+ const seen=[]
+ const server=createServer((req,res)=>{seen.push(req.headers);res.end('{}')})
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
+ t.after(()=>server.close())
+ const baseUrl='http://127.0.0.1:'+server.address().port
+ const {version}=JSON.parse(await readFile(new URL('./package.json',import.meta.url),'utf8'))
+ assert.equal(USER_AGENT,'rsman/'+version)
+ await invoke(process.execPath,['cli/rsman.mjs','--curl',"curl '"+baseUrl+"/default'",'--json'])
+ assert.equal(seen[0]['user-agent'],USER_AGENT)
+ assert.equal(seen[0].accept,'*/*')
+ await invoke(process.execPath,['cli/rsman.mjs','--curl',"curl '"+baseUrl+"/custom' -H 'User-Agent: custom-agent' -H 'Accept: application/json'",'--json'])
+ assert.equal(seen[1]['user-agent'],'custom-agent')
+ assert.equal(seen[1].accept,'application/json')
 })
 
 test('large JSON IDs are captured without rounding',async()=>{

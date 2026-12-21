@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import {realpathSync} from 'node:fs'
+import {readFileSync, realpathSync} from 'node:fs'
 import {readFile, writeFile} from 'node:fs/promises'
 import {request as httpRequest} from 'node:http'
 import {request as httpsRequest} from 'node:https'
@@ -14,6 +14,12 @@ import {readResponse} from '../ui/response.mjs'
 import {ChainVariables} from '../ui/chain.mjs'
 
 const LIMIT = 16 * 1024 * 1024
+// Read the version from package.json when available (source, npm package, Tauri resources).
+const version = (() => {
+  try { return JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8')).version }
+  catch { return null }
+})()
+export const USER_AGENT = version ? 'rsman/'+version : 'rsman'
 const help = `Usage: node cli/rsman.mjs [options]
 
   --workspace PATH   Project directory containing .pmlite/ (default: cwd)
@@ -56,6 +62,8 @@ async function send(request) {
   const url = new URL(request.url)
   const transport = url.protocol === 'https:' ? httpsRequest : httpRequest
   const headers = request.headers.flat()
+  if (!request.headers.some(([name])=>/^user-agent$/i.test(name))) headers.push('User-Agent',USER_AGENT)
+  if (!request.headers.some(([name])=>/^accept$/i.test(name))) headers.push('Accept','*/*')
   if (!request.headers.some(([name])=>/^host$/i.test(name))) headers.push('Host',url.host)
   if (request.body !== null &&
       !request.headers.some(([name])=>/^(content-length|transfer-encoding)$/i.test(name))) {

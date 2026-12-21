@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use reqwest::{header::{HeaderMap, HeaderName, HeaderValue}, Client, Method, Url};
+use reqwest::{header::{HeaderMap, HeaderName, HeaderValue, ACCEPT, USER_AGENT}, Client, Method, Url};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -36,6 +36,13 @@ struct Request {
     url: String,
     headers: Vec<(String, String)>,
     body: Option<String>,
+}
+
+fn default_headers() -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    headers.insert(USER_AGENT, HeaderValue::from_static(concat!("rsman/", env!("CARGO_PKG_VERSION"))));
+    headers.insert(ACCEPT, HeaderValue::from_static("*/*"));
+    headers
 }
 
 fn message(error: impl std::fmt::Display) -> String {
@@ -364,6 +371,7 @@ fn main() {
                 None => app.path().app_data_dir()?.join(".pmlite"),
             };
             let client = Client::builder()
+                .default_headers(default_headers())
                 .timeout(Duration::from_secs(60))
                 .redirect(reqwest::redirect::Policy::none())
                 .build()?;
@@ -435,6 +443,13 @@ mod tests {
         assert!(fs::read_to_string(workspace.root.join(".gitignore")).unwrap().lines().any(|rule| rule == "local.json"));
         assert_eq!(snapshot(&workspace)["content"], "[]");
         assert!(workspace.access("local", None, None).unwrap().contains("placeholder"));
+    }
+
+    #[test]
+    fn default_headers_identify_the_client() {
+        let headers = default_headers();
+        assert_eq!(headers.get(USER_AGENT).unwrap(), concat!("rsman/", env!("CARGO_PKG_VERSION")));
+        assert_eq!(headers.get(ACCEPT).unwrap(), "*/*");
     }
 
     #[test]

@@ -35,6 +35,7 @@
     ],
     "resources": {
       "../cli/rsman.mjs": "cli/rsman.mjs",
+      "../package.json": "package.json",
       "../ui/request.mjs": "ui/request.mjs",
       "../ui/workspace.mjs": "ui/workspace.mjs",
       "../ui/checks.mjs": "ui/checks.mjs",
