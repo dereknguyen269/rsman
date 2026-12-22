@@ -6,7 +6,7 @@ import {renderTests} from './test-editor.mjs'
 import {createEnvironmentEditor,variableToken} from './environment-editor.mjs'
 import {openMenu} from './menu.mjs'
 import {collectionOptions,containsItem,duplicateItem,flaggedItems,moveItem,replaceItem,sortItems,withFlag} from './collections.mjs'
-import {readResponse,responseView as drawResponse,formatDuration} from './response.mjs'
+import {formatJson,readResponse,responseView as drawResponse,formatDuration} from './response.mjs'
 import {createCompare} from './compare.mjs'
 import {icon} from './icons.mjs'
 import {createLoadTest} from './load-test.mjs'
@@ -139,9 +139,8 @@ function validateBody(){
 }
 function formatBody(){
  if(r.type!=='JSON')return
- let parsed
- try{parsed=JSON.parse(r.body)}catch(e){validateBody();toast('Cannot format JSON: '+e.message+(r.body.includes('{{')?' Variables must be inside strings (or substituted) to format.':''),'error');return}
- const formatted=JSON.stringify(parsed,null,2)
+ let formatted // reformat the source text: parse + stringify would round large numbers and drop repeated keys
+ try{formatted=formatJson(r.body)}catch(e){validateBody();toast('Cannot format JSON: '+e.message+(r.body.includes('{{')?' Variables must be inside strings (or substituted) to format.':''),'error');return}
  const ed=currentBodyEditor
  if(ed?.view&&ed.isConnected)ed.view.dispatch({changes:{from:0,to:ed.view.state.doc.length,insert:formatted}})
  else if(currentBodyField){currentBodyField.value=formatted;currentBodyField.dispatchEvent(new Event('input',{bubbles:true}))}
