@@ -179,11 +179,11 @@ export async function run(args, output = console) {
   const runs=[]
   for (const item of selected) {
     const env = chains.values(scope,environment)
-    const finish = chains.begin(scope,captureNames(item.request))
     const run = {path:item.path,elapsed:0,results:[]}
     try{
-      const resolved = resolveRequest(item.request,env)
-      const response = await send(build(resolved))
+      let resolved
+      const {request,save:finish} = chains.prepare(scope,environment,captureNames(item.request),values=>build(resolved=resolveRequest(item.request,values)))
+      const response = await send(request)
       run.elapsed = response.elapsed
       run.response = safeResponse(response,secretValues(resolved,env),env)
       const {results,values} = await evaluate(item.request,response,{runScript})

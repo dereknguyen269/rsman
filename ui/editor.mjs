@@ -1011,9 +1011,7 @@ handler('#send',async()=>{
  const t=current
  if(t.busy)return
  const copy=structuredClone(r),scope=env.value
- const environment=effectiveEnvironment(scope)
- const saveCaptures=chains.begin(scope,captureNames(copy))
- const request=build(resolve(copy,environment,scope))
+ const {request,save:saveCaptures}=chains.prepare(scope,envs[scope],captureNames(copy),values=>build(resolve(copy,values,scope)))
  if(request.bytes)request.bytes=Array.from(request.bytes)
  const runScripts=scriptEnabled
  clearResponseSearch()

@@ -23,6 +23,12 @@ export class ChainVariables {
     }
   }
 
+  // Build first: a request that cannot be sent must not discard values captured earlier.
+  prepare(scope, environment, names, make) {
+    const request = make(this.values(scope,environment))
+    return {request, save:this.begin(scope,names)}
+  }
+
   capturedKeys(scope) {
     const keys = new Set()
     for (const [key, entry] of this.scopes.get(scope) ?? []) {

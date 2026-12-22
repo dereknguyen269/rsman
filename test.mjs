@@ -317,3 +317,15 @@ test('resolve explains missing variables and applyVariable swaps literals for to
   assert.equal(applyVariable(num, 'n', '123456'), 0) // outside a string: leave the number alone
   assert.equal(num.body, '{"n":123456}')
 })
+
+test('a request that cannot be built keeps earlier captures',()=>{
+ const chains=new ChainVariables()
+ chains.begin('Dev',['token'])({token:'captured'})
+ assert.throws(()=>chains.prepare('Dev',{token:'env'},['token'],()=>{throw Error('Missing variable id')}),/Missing variable/)
+ assert.equal(chains.values('Dev',{token:'env'}).token,'captured')
+ const {request,save}=chains.prepare('Dev',{},['token'],values=>values.token)
+ assert.equal(request,'captured')
+ assert.equal(chains.values('Dev',{}).token,undefined) // superseded while in flight
+ save({token:'new'})
+ assert.equal(chains.values('Dev',{}).token,'new')
+})
