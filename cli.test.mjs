@@ -129,3 +129,31 @@ test('large JSON IDs are captured without rounding',async()=>{
  const wrong=await evaluate({assertions:[{...assertion,expected:'9007199254740992'}]},response)
  assert.equal(wrong.results[0].state,'fail')
 })
+
+test('CLI unlocks encrypted environment and sends multipart text to loopback',async t=>{
+ const {createVault,sealVault}=await import('./ui/vault.mjs')
+ const workspace=await mkdtemp(join(tmpdir(),'rsman-vault-'))
+ t.after(()=>rm(workspace,{recursive:true,force:true}))
+ await mkdir(join(workspace,'.pmlite'))
+ let received
+ const server=createServer(async(req,res)=>{
+   const chunks=[];for await(const chunk of req)chunks.push(chunk)
+   received={headers:req.headers,body:Buffer.concat(chunks).toString()}
+   res.setHeader('Content-Type','application/json')
+   res.end(JSON.stringify({token:'synthetic-cli-token',ok:true}))
+ })
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
+ t.after(()=>server.close())
+ const password='synthetic CLI vault password', session=await createVault(password)
+ const sealed=await sealVault(session,{Dev:{base:'http://127.0.0.1:'+server.address().port,token:'synthetic-cli-token'}})
+ await writeFile(join(workspace,'.pmlite','local.json'),JSON.stringify(sealed))
+ await writeFile(join(workspace,'.pmlite','collections.json'),JSON.stringify([{name:'Upload',request:{...blank(),url:'{{base}}',method:'POST',type:'Multipart',auth:'Bearer',secret:'{{token}}',multipart:[{key:'text',value:'hello',on:true,kind:'text'}]}}]))
+ const args=['cli/rsman.mjs','--workspace',workspace,'--env','Dev','--json','--include-body']
+ await assert.rejects(invoke(process.execPath,args,{env:{...process.env,RSMAN_VAULT_PASSWORD:'wrong'}}),{code:2})
+ const result=await invoke(process.execPath,args,{env:{...process.env,RSMAN_VAULT_PASSWORD:password}})
+ assert.equal(JSON.parse(result.stdout).ok,true)
+ assert.ok(!result.stdout.includes('synthetic-cli-token'))
+ assert.match(received.headers['content-type'],/^multipart\/form-data; boundary=/)
+ assert.match(received.body,/name="text"\r\n\r\nhello/)
+ assert.equal(received.headers.authorization,'Bearer synthetic-cli-token')
+})

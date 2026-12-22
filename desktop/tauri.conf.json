@@ -41,7 +41,10 @@
       "../ui/checks.mjs": "ui/checks.mjs",
       "../ui/response.mjs": "ui/response.mjs",
       "../ui/chain.mjs": "ui/chain.mjs",
-      "../ui/script-runtime.mjs": "ui/script-runtime.mjs"
+      "../ui/script-runtime.mjs": "ui/script-runtime.mjs",
+      "../ui/multipart.mjs": "ui/multipart.mjs",
+      "../ui/privacy.mjs": "ui/privacy.mjs",
+      "../ui/vault.mjs": "ui/vault.mjs"
     }
   }
 }

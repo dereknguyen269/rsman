@@ -36,6 +36,7 @@ struct Request {
     url: String,
     headers: Vec<(String, String)>,
     body: Option<String>,
+    bytes: Option<Vec<u8>>,
 }
 
 fn default_headers() -> HeaderMap {
@@ -110,6 +111,10 @@ impl Workspace {
             return Err("Invalid workspace data shape".into());
         }
 
+        if op == "prefs" && (json["format"] != "rsman-vault-v1" || json.as_object().is_some_and(|obj| obj.len() != 4) ||
+            ["salt", "iv", "ciphertext"].iter().any(|k| json[*k].as_str().is_none())) {
+            return Err("Environment writes require an encrypted vault".into());
+        }
         fs::create_dir_all(&self.root).map_err(message)?;
         if name == "local.json" {
             let ignore = self.root.join(".gitignore");
@@ -182,7 +187,8 @@ async fn send_request(state: State<'_, App>, request: Request, request_id: Strin
         }
         let method = Method::from_bytes(request.method.as_bytes()).map_err(message)?;
         let mut headers = HeaderMap::new();
-        let mut size = request.url.len() + request.body.as_ref().map_or(0, String::len);
+        if request.body.is_some() && request.bytes.is_some() { return Err("Choose one request body".into()); }
+        let mut size = request.url.len() + request.body.as_ref().map_or(0, String::len) + request.bytes.as_ref().map_or(0, Vec::len);
         for (name, value) in request.headers {
             size += name.len() + value.len();
             if size > LIMIT { return Err("Request exceeds 16 MiB".into()); }
@@ -194,7 +200,8 @@ async fn send_request(state: State<'_, App>, request: Request, request_id: Strin
         if size > LIMIT { return Err("Request exceeds 16 MiB".into()); }
         let mut builder = client.request(method, url).headers(headers);
         if let Some(body) = request.body { builder = builder.body(body); }
-        let mut response = builder.send().await.map_err(message)?;
+        if let Some(bytes) = request.bytes { builder = builder.body(bytes); }
+        let mut response = builder.send().await.map_err(|e| message(e.without_url()))?;
         let status = response.status();
         let mut output = format!("{:?} {} {}\n", response.version(), status.as_u16(), status.canonical_reason().unwrap_or(""));
         for (name, value) in response.headers() {
@@ -289,9 +296,9 @@ async fn k6_run(state: State<'_, App>, script: String, request_id: String) -> Re
     let (path, _) = tool(&K6, &["version"]).await.ok_or("k6 is not installed")?;
     let mut file = tempfile::Builder::new().suffix(".js").tempfile().map_err(message)?;
     file.write_all(script.as_bytes()).map_err(message)?;
+    let summary = tempfile::Builder::new().suffix(".json").tempfile().map_err(message)?;
     let notify = Arc::new(Notify::new());
     state.inflight.lock().map_err(message)?.insert(request_id.clone(), notify.clone());
-    let summary = tempfile::Builder::new().suffix(".json").tempfile().map_err(message)?;
     let mut command = tokio::process::Command::new(path);
     command.args(["run", "--quiet", "--no-color", "--summary-export"]).arg(summary.path()).arg(file.path()).kill_on_drop(true);
     #[cfg(windows)]
@@ -299,10 +306,16 @@ async fn k6_run(state: State<'_, App>, script: String, request_id: String) -> Re
     // dropping the pending future on cancel kills k6 (kill_on_drop)
     let result = tokio::select! {
         biased;
-        // k6 exits non-zero when a threshold fails but still writes the summary
-        output = command.output() => output.map_err(message).and_then(|o| match fs::read_to_string(summary.path()) {
-            Ok(json) if !json.trim().is_empty() => Ok(json),
-            _ => Err(format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))),
+        // k6 exit 99 means the run completed but thresholds failed; other failures are not results.
+        output = command.output() => output.map_err(message).and_then(|o| {
+            if !o.status.success() && o.status.code() != Some(99) {
+                return Err(format!("k6 execution failed (exit {:?})", o.status.code()));
+            }
+            let data = read_workspace_file(summary.path())?.ok_or("Missing k6 summary")?;
+            let mut value: Value = serde_json::from_str(&data).map_err(message)?;
+            if !value["metrics"].is_object() { return Err("Invalid k6 summary".into()); }
+            value["thresholdFailed"] = json!(o.status.code() == Some(99));
+            Ok(value.to_string())
         }),
         _ = notify.notified() => Err("CANCELLED".into()),
     };
@@ -439,10 +452,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let workspace = Workspace { root: dir.path().join(".pmlite"), lock: Mutex::new(()) };
         assert_eq!(snapshot(&workspace)["content"], "[]");
-        workspace.access("prefs", Some(r#"{"Dev":{"key":"placeholder"}}"#), None).unwrap();
+        assert!(workspace.access("prefs", Some(r#"{"Dev":{"key":"placeholder"}}"#), None).is_err());
+        workspace.access("prefs", Some(r#"{"format":"rsman-vault-v1","salt":"example","iv":"example","ciphertext":"example"}"#), None).unwrap();
         assert!(fs::read_to_string(workspace.root.join(".gitignore")).unwrap().lines().any(|rule| rule == "local.json"));
         assert_eq!(snapshot(&workspace)["content"], "[]");
-        assert!(workspace.access("local", None, None).unwrap().contains("placeholder"));
+        assert!(workspace.access("local", None, None).unwrap().contains("ciphertext"));
     }
 
     #[test]

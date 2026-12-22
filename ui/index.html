@@ -142,7 +142,7 @@
     <button id="loadAddStage" type="button" class="with-icon"><span data-icon="plus"></span>Stage</button>
     <div class="load-limits">
       <label class="dialog-field"><span>Slow limit: p95 under (ms)</span><input id="loadP95" type="number" min="1" placeholder="none"></label>
-      <label class="dialog-field"><span>Error limit: failed under (%)</span><input id="loadErr" type="number" min="0" max="100" step="0.1" placeholder="none"></label>
+      <label class="dialog-field"><span>Error limit: failed at most (%)</span><input id="loadErr" type="number" min="0" max="100" step="0.1" placeholder="none"></label>
     </div>
     <p class="empty-hint">Sends every selected request in parallel, with the selected environment resolved, repeatedly from this machine. Each request gets its own virtual users. Only test APIs you are allowed to load.</p>
   </div>
@@ -158,7 +158,7 @@
   </div>
 </section>
 <section id="settings" class="env-view" aria-labelledby="environmentTitle" hidden>
-  <header class="env-header"><div><h2 id="environmentTitle">Environments</h2><p class="env-note">Use <code>{{name}}</code> in requests. Values are stored locally in plaintext.</p></div><div class="env-save"><button id="back" type="button" title="Throw away unsaved changes">Discard changes</button><button id="commit" class="primary" type="button">Save environments</button></div></header>
+  <header class="env-header"><div><h2 id="environmentTitle">Environments</h2><p class="env-note">Use <code>{{name}}</code> in requests. Values are encrypted locally with your vault passphrase.</p></div><div class="env-save"><button id="back" type="button" title="Throw away unsaved changes">Discard changes</button><button id="commit" class="primary" type="button">Save environments</button></div></header>
   <div class="env-manager">
     <aside class="env-list" aria-label="Environment list">
       <div id="environmentList"></div>
@@ -200,8 +200,15 @@
   <div class="setting-row">Saved drafts <button id="clearDrafts" type="button">Clear drafts</button></div>
   <div class="setting-row">Command line <button id="installCli" type="button">Install rsman-run</button></div>
   <p class="empty-hint" id="cliHint">Adds the rsman-run command for CI and scripts. Needs Node.js 22+.</p>
-  <p class="empty-hint">Drafts are unsaved tabs that reopen after a reload. History is kept for the session only.</p>
+  <p class="empty-hint">Drafts reopen with recognized credentials redacted. Raw bodies, responses, scripts and selected file contents are not persisted.</p>
   <div class="dialog-actions"><button id="settingsClose" class="primary" type="button">Done</button></div></dialog>
+<dialog id="vaultDialog" aria-labelledby="vaultTitle"><form id="vaultForm">
+<h2 id="vaultTitle"></h2><p id="vaultHint"></p>
+<label class="dialog-field">Passphrase<input type="password" id="vaultPassword" required autocomplete="off"></label>
+<label class="dialog-field" id="vaultConfirmRow">Confirm passphrase<input type="password" id="vaultConfirm" autocomplete="off"></label>
+<p id="vaultProblem" role="alert"></p>
+<div class="dialog-actions"><button type="button" id="vaultCancel">Cancel</button><button type="submit" class="primary">Continue</button></div>
+</form></dialog>
 <dialog id="curlDialog" aria-label="cURL"><h2>cURL · Bash</h2><textarea aria-label="cURL command"></textarea><p role=alert></p><div class="dialog-actions"><button id=cancel>Close</button><button id=apply class=primary>Import</button></div></dialog>
 <dialog id=importer aria-labelledby=importTitle>
 <h2 id=importTitle>Import from Postman</h2>
@@ -210,7 +217,7 @@
 <input type=file accept=".json,application/json" id=file hidden aria-label="Postman export">
 <textarea id=pasted placeholder="…or paste Postman JSON here" aria-label="Paste Postman JSON"></textarea>
 <div id=summary aria-live=polite></div>
-<p class=empty-hint>Review requests for secrets before committing collections.json. Variables are stored locally in plaintext. Scripts never run.</p>
+<p class=empty-hint>Review requests for secrets before committing collections.json. Variables are encrypted locally. Recognized request credentials are redacted. Scripts never run.</p>
 <div class="dialog-actions"><button type=button id=dismiss>Cancel</button><button type=button id=preview>Preview</button><button type=button class=primary id=confirmImport disabled>Import</button></div>
 </dialog>
 <dialog id="collectionDialog" aria-labelledby="collectionTitle">

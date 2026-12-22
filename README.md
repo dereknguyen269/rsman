@@ -1,6 +1,18 @@
 # rsman
 
-rsman is a desktop API client with a Rust backend and a Tauri window.
+rsman is a lightweight, local-first desktop API client built with Rust and Tauri. Build, test and debug REST APIs with saved collections, environments, response tables and diffs, k6 load testing, and a Node.js collection runner for CI.
+
+[**Download latest release**](https://github.com/dereknguyen269/rsman/releases/latest) · [Website](https://rsman.derekin.tech) · [Benchmarks](docs/benchmarks.md) · [Security policy](SECURITY.md)
+
+## Install
+
+1. Open the [latest release](https://github.com/dereknguyen269/rsman/releases/latest) and select the installer for your platform.
+2. **macOS (Apple Silicon):** download the `aarch64.dmg`, open it and drag rsman to Applications. The current release is ad-hoc signed, not notarized. macOS may block it initially; inspect the download and use System Settings → Privacy & Security → Open Anyway only if you trust the source. Intel Mac users can build from source; an Intel DMG is not published yet.
+3. **Windows (x64):** run the `x64-setup.exe`. The installer is unsigned; Windows may display a publisher warning. Verify the file comes from the official repository.
+4. **Debian/Ubuntu (amd64):** download the `amd64.deb` and install it with `sudo apt install ./rsman_*_amd64.deb` from the download directory.
+5. **CLI (any supported Node.js 22+ platform):** download the matching `rsman-*.tgz` and run `npm install -g ./rsman-*.tgz`, then `rsman-run --help`.
+
+If installation fails, report the exact release, architecture and error message in [GitHub Issues](https://github.com/dereknguyen269/rsman/issues). For reproducible installer sizes, see [benchmarks](docs/benchmarks.md). Features described below refer to this source branch; the latest published binary may lag the changes.
 
 ![Request and response](docs/screenshots/request-response.png)
 
@@ -34,20 +46,26 @@ Finder launches use the rsman application data directory. To open an existing pr
 
 ## Daily use
 
-1. Paste a Bash cURL command in the URL field or click Import cURL. Inspect headers, auth and body before sending. The importer handles common DevTools flags and quoted strings. It rejects unsupported options, shell expressions and file input. Windows CMD quoting and ANSI-C strings are unsupported. Export includes resolved credentials.
-2. Edit query rows or the URL. Toggle rows to omit them. The Form option sends application/x-www-form-urlencoded. JSON bodies must parse after variable substitution.
+1. Paste a Bash cURL command in the URL field or click Import cURL. Inspect headers, auth and body before sending. The importer handles common DevTools flags and quoted strings. It rejects unsupported options, shell expressions and file input. Windows CMD quoting and ANSI-C strings are unsupported. cURL export redacts recognized credentials and environment values; treat it as a template and review before sharing.
+2. Edit query rows or the URL. Toggle rows to omit them. The Form option sends application/x-www-form-urlencoded. Multipart sends text fields and user-selected binary files with an automatically generated boundary (16 MiB total request limit). File contents are session-only; select files again after reopening. JSON bodies must parse after variable substitution.
 3. Open Env to add environments and edit their key/value rows. Select an environment in the top bar. Use the braces button in the URL, params, headers, auth, or body to insert a variable such as {{baseUrl}} or {{token}} at the cursor. Substitution is literal. Supply correctly escaped values for JSON strings and pre-encode reserved characters in URL variables. Form fields are encoded automatically.
-4. Save a named request in a collection or at the workspace root. Right-click a saved request or collection, or use its ellipsis button, to rename, move, duplicate, or delete it. Pin sticks an item to the top of its list, and Favorite collects it in the Favorites section at the top of the sidebar (or Pinned, for pinned items); both are stored as `pinned`/`favorite` on the item in collections.json. Duplicates start unpinned and unfavorited. Click a saved request, then Send. Save updates the original. The plus button creates a tab. Unsaved scratch tabs and their last response (up to 500 KB) reopen after a reload. Tabs opened from a saved request and the last 50 successful exchanges' request templates stay in memory only.
-5. Click Import Postman. Choose a Postman Collection v2.1 JSON or Environment JSON export. Alternatively paste the full JSON and click Preview. Check the list and warnings, then click Import. Existing names get numeric suffixes. Request values are saved as entered. Disabled environment variables are omitted. Collection variables become a separate environment. Only one environment is active at a time, so combine any required values in Environments. Path parameters with missing values become {{name}} placeholders. Requests with unsupported auth or body modes are skipped. Scripts are never executed.
+4. Save a named request in a collection or at the workspace root. Right-click a saved request or collection, or use its ellipsis button, to rename, move, duplicate, or delete it. Pin sticks an item to the top of its list, and Favorite collects it in the Favorites section at the top of the sidebar (or Pinned, for pinned items); both are stored as `pinned`/`favorite` on the item in collections.json. Duplicates start unpinned and unfavorited. Click a saved request, then Send. Save updates the original. The plus button creates a tab. Unsaved scratch tabs reopen with recognized credentials redacted; response bodies, raw request bodies, script source and file bytes are not persisted. Tabs opened from a saved request and the last 50 successful exchanges' request templates stay in memory only.
+5. Click Import Postman. Choose a Postman Collection v2.1 JSON or Environment JSON export. Alternatively paste the full JSON and click Preview. Check the list and warnings, then click Import. Existing names get numeric suffixes. Recognized literal credentials are redacted; replace redacted fields with environment references before sending. Disabled environment variables are omitted. Collection variables become a separate environment. Only one environment is active at a time, so combine any required values in Environments. Path parameters with missing values become {{name}} placeholders. Requests with unsupported auth or body modes are skipped. Scripts are never executed.
 6. Read the response as Body, Table, Raw, Headers, Overview or Tests. Table appears for JSON. It shows an array of objects, or the main array inside an object such as `rows`, as a sortable grid with expandable nested values and 200-row paging.
 7. Click Compare to read a second response next to the current one. Pick another open tab (live) or pin a snapshot of the current response. Highlight differences marks changed, added and removed JSON keys, with ↑ and ↓ to jump between changes. Below 1600 px wide the request pane hides while comparing, and ⌘↵ still sends.
 8. Open Settings… from the rsman menu (⌘,) or the command palette to choose the theme, clear saved drafts, or install the `rsman-run` command.
 
-Import Postman accepts collection v2.1 JSON, nested folders, inherited supported auth, raw and URL-encoded bodies, headers and query rows. Collection variables become a local environment. Check warnings for skipped features. Scripts, multipart, advanced authorization, dynamic variables and multi-level variable resolution are outside this build.
+Import Postman accepts collection v2.1 JSON, nested folders, inherited supported auth, raw, URL-encoded and multipart bodies, headers and query rows. Imported multipart file fields require selecting files locally. Collection variables become a local environment. Check warnings for skipped features. Scripts, advanced authorization, dynamic variables and multi-level variable resolution are outside this build.
 
 ## Storage and privacy
 
-Commit .pmlite/collections.json after reviewing it. This is one pretty-printed JSON tree. Values entered directly in URLs, bodies, headers or auth are stored verbatim. Use placeholders for secrets. The app stores environments unencrypted in .pmlite/local.json and creates .pmlite/.gitignore if absent. Verify local.json and *.tmp are ignored before committing. If rsman detects that collections changed on disk before saving, it asks you to reload. Reloading preserves the contents of open tabs as unsaved requests.
+Commit `.pmlite/collections.json` only after reviewing it. It contains shareable request templates, not encrypted secrets. Use `{{name}}` references instead of inline credentials; newly saved templates and imports redact recognized sensitive fields. Existing files and Git history are not scrubbed automatically.
+
+Environment values are stored in an authenticated encrypted vault in `.pmlite/local.json`. On first use or upgrade from an existing plaintext environment file, choose a unique passphrase (at least 12 characters). On restart, unlock the vault; it stays unlocked for the session. If you cancel migration, your existing plaintext file is left untouched. No password recovery is available. Keep `local.json` and `*.tmp` ignored; rotate credentials if legacy data or backups were exposed. The CLI can unlock it using the `RSMAN_VAULT_PASSWORD` environment variable, or use `--env-file` with a CI-provided file instead.
+
+Safe cURL, response and CLI report exports redact recognized credentials and JSON fields; raw response bodies are omitted by default. This is best-effort redaction, not data-loss prevention. Always review output, especially custom field names, scripts and URLs. See [SECURITY.md](SECURITY.md) for the threat model and reporting instructions.
+
+If rsman detects that collections changed on disk before saving, it asks you to reload. Reloading preserves the contents of open tabs as unsaved requests.
 
 The desktop UI invokes Rust directly. Requests use reqwest with TLS verification, a 60-second timeout and a 16 MiB request and response limit. Redirects require a separate request.
 
@@ -65,7 +83,7 @@ test("Returns an order", () => response.status === 200 && Boolean(response.json?
 
 Use **⌘K** for the command palette. Type `@` to filter environments or `>` to filter actions. **⌘⇧E** opens the environment filter directly. **⌘L**, **⌘T**, **⌘S**, and **⌘Enter** focus the URL, open a new request, save, and send. **⌘W** closes the current tab, **⌘1**–**⌘9** jump to a tab, and **⌘B** toggles the sidebar. On Windows and Linux use Ctrl.
 
-The theme button in the top bar cycles system, dark, and light themes. While a request is in flight, **Cancel** aborts it and the elapsed time counts up in the response header. Responses can be copied, saved to a file, or searched in place (**Ctrl+F**). The JSON body editor highlights syntax, validates as you type, and formats with **Format JSON**; Raw bodies get the same editor without highlighting. Deleting a row, variable, environment, or tab offers Undo in a toast.
+The theme button in the top bar cycles system, dark, and light themes. While a request is in flight, **Cancel** aborts it and the elapsed time counts up in the response header. Redacted JSON responses can be copied or saved to a file; any response can be searched in place (**Ctrl+F**). The JSON body editor highlights syntax, validates as you type, and formats with **Format JSON**; Raw bodies get the same editor without highlighting. Deleting a row, variable, environment, or tab offers Undo in a toast.
 
 ## Collection runner and CI
 
@@ -78,10 +96,18 @@ node cli/rsman.mjs --workspace . --env Staging --collection 'API / Smoke' --juni
 
 In the desktop app, open Settings and click **Install rsman-run** (writes a launcher to `~/.local/bin`, or `%LOCALAPPDATA%\rsman\bin` on Windows; add that folder to PATH if needed, and Node.js 22+ must be installed). Reopen the terminal, then run `rsman-run --help`. From source, run `npm run install:cli` once from the repo (needs Node 22+), then call `rsman-run`. You can also install the `rsman-0.2.3.tgz` build artifact and call `rsman-run` with the same options. In CI, `--env-file` accepts a flat JSON object of variable overrides, so secrets can be injected without committing `.pmlite/local.json`. Use `--allow-scripts` to run optional JavaScript tests. When running from source, build their runtime first with `npm ci` and `npm run build:script`.
 
-For AI agents and scripts, `--list --json` prints the saved requests (path, method, URL), and `--json` replaces the text output with one JSON document: `{ok, runs:[{path, ok, status, elapsed, results}]}`. Add `--include-body` for response headers and body; it is off by default because bodies can contain secrets. `--curl 'curl https://…'` sends one ad hoc request (checks and `--json` work the same, `--env` still resolves `{{vars}}`). Nothing needs the desktop UI.
+For AI agents and scripts, `--list --json` prints the saved requests (path, method, URL), and `--json` replaces the text output with one JSON document: `{ok, runs:[{path, ok, status, elapsed, results}]}`. Add `--include-body` for redacted response headers and JSON body. It is off by default because responses can contain secrets; non-JSON bodies are omitted. `--curl 'curl https://…'` sends one ad hoc request (checks and `--json` work the same, `--env` still resolves `{{vars}}`). Nothing needs the desktop UI.
 
 The runner continues through failures and writes a JUnit report when requested. Exit codes are 0 for passing checks, 1 for request or check failures, and 2 for setup or usage errors. By default, HTTP 4xx and 5xx fail a request. Add an explicit status assertion to test an expected error response. The report includes check and capture names without listing captured values.
 
+## Load testing
+
+Install k6 using the in-app setup or the official installer. Limits apply per selected request when running parallel scenarios: p95 is strictly below its limit; error rate is at most its configured percentage (including 0%). A completed run with crossed thresholds is a failure; process errors are not successful runs. Multipart requests are supported in the desktop request editor, not in k6 load tests.
+
+## License
+
+MIT — see [LICENSE](LICENSE). Third-party dependencies retain their own licenses.
+
 ## Verification and releases
 
-Run `npm test` from the repository root and `cargo test --manifest-path desktop/Cargo.toml` after building the script runtime. GitHub Actions builds the macOS DMG, Linux DEB and Windows installer. A version tag publishes the unsigned installers after all builds pass.
+Run `npm test` and `npm run bench` from the repository root and `cargo test --manifest-path desktop/Cargo.toml` after building the script runtime. GitHub Actions builds the macOS DMG, Linux DEB and Windows installer. A version tag publishes the unsigned installers after all builds pass.

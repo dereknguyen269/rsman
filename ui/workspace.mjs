@@ -12,8 +12,8 @@ export function resolve(r,env,label){
    if(['key','secret'].includes(k)&&x.auth==='None')continue
    x[k]=k==='url'&&x.queryFromParams?query(x.url,x.params,sub):sub(x[k])
  }
- for(const list of [x.headers,...(x.type==='Form'?[x.form]:[])])
-   for(const item of list)if(item.on){item.key=sub(item.key);item.value=sub(item.value)}
+ for(const list of [x.headers,...(x.type==='Form'?[x.form]:x.type==='Multipart'?[x.multipart??[]]:[])])
+   for(const item of list)if(item.on){item.key=sub(item.key);if(item.kind!=='file')item.value=sub(item.value)}
  return x
 }
 export function wire(r){
@@ -59,6 +59,11 @@ export function postman(doc){
        r.type=b.options?.raw?.language==='json'||r.headers.some(h=>/^content-type$/i.test(h.key)&&/json/i.test(h.value))?'JSON':'Raw'
        r.body=b.raw??''
      }else if(b.mode==='urlencoded'){r.type='Form';r.form=pairs(b.urlencoded)}
+     else if(b.mode==='formdata'){
+       r.type='Multipart'
+       r.multipart=(b.formdata??[]).map(h=>({key:String(h.key??''),value:h.type==='file'?'':String(h.value??''),on:!h.disabled,kind:h.type==='file'?'file':'text'}))
+       if(r.multipart.some(h=>h.kind==='file'))warnings.add('Multipart files must be selected locally before sending')
+     }
      else if(b.mode)throw Error('Unsupported body '+b.mode)
    }
    const a=p.auth??parent
@@ -124,7 +129,7 @@ export function applyVariable(r,key,value){
  const swap=s=>{const parts=String(s??'').split(value);n+=parts.length-1;return parts.join(token)}
  const url=swap(r.url)
  if(url!==r.url)sync(r,url)
- for(const list of [r.headers,r.form])for(const item of list??[])item.value=swap(item.value)
+ for(const list of [r.headers,r.form,r.multipart])for(const item of list??[])item.value=swap(item.value)
  if(r.auth!=='None'){r.key=swap(r.key);r.secret=swap(r.secret)}
  if(r.type==='Raw')r.body=swap(r.body)
  if(r.type==='JSON'){

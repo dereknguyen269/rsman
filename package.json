@@ -10,8 +10,9 @@
     "rsman": "node cli/rsman.mjs",
     "install:cli": "npm run build:script && npm install -g .",
     "pretest": "npm run build:script",
-    "test": "node --test test.mjs cli.test.mjs scripting.test.mjs",
-    "prepack": "npm run build:script"
+    "test": "node --test test.mjs cli.test.mjs scripting.test.mjs production.test.mjs",
+    "prepack": "npm run build:script",
+    "bench": "node scripts/benchmark.mjs"
   },
   "devDependencies": {
     "@codemirror/commands": "6.11.2",
@@ -37,6 +38,10 @@
     "ui/response.mjs",
     "ui/workspace.mjs",
     "ui/script-runtime.mjs",
-    "ui/script-licenses.txt"
-  ]
+    "ui/script-licenses.txt",
+    "ui/multipart.mjs",
+    "ui/privacy.mjs",
+    "ui/vault.mjs"
+  ],
+  "license": "MIT"
 }
