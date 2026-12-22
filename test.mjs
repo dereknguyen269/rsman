@@ -390,3 +390,20 @@ test('binary replies keep their exact bytes, size and file type',async()=>{
  assert.equal(text.base64,undefined)
  assert.equal(text.bytes,2)
 })
+
+test('variables inside JSON strings are escaped when sent and cannot add fields',()=>{
+ const send=(body,env,type='JSON')=>build(resolve({...blankRequest(),method:'POST',url:'https://a.test',type,body},env)).body
+ const value='x","admin":"1\n\t\\'
+ assert.deepEqual(JSON.parse(send('{"a":"{{ v }}"}',{v:value})),{a:value})
+ assert.equal(send('{"q":"say \\"{{v}}\\"","n":{{n}},"o":{{o}}}',{v:'hi',n:3,o:'{"k":[1]}'}),'{"q":"say \\"hi\\"","n":3,"o":{"k":[1]}}')
+ assert.equal(send('{{v}}',{v:'a"b'},'Raw'),'a"b') // Raw bodies stay literal
+ assert.throws(()=>send('{"a":"{{missing}}"}',{}),/Missing variable missing/)
+ assert.equal(substitutedJsonText('{"a":"{{v}}"}',{v:value}),send('{"a":"{{v}}"}',{v:value})) // validation matches what is sent
+})
+test('applying a variable to a JSON body round-trips escaped text',async()=>{
+ const {applyVariable}=await import('./ui/workspace.mjs')
+ const r={...blankRequest(),url:'https://a.test',type:'JSON',body:JSON.stringify({a:'say "hi"\nnow'})}
+ assert.equal(applyVariable(r,'v','say "hi"\nnow'),1)
+ assert.equal(r.body,'{"a":"{{v}}"}')
+ assert.deepEqual(JSON.parse(resolve(r,{v:'say "hi"\nnow'}).body),{a:'say "hi"\nnow'})
+})

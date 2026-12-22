@@ -1,16 +1,17 @@
-import {blank,sync,rows,query,build} from './request.mjs'
+import {blank,sync,rows,query,build,substituteJson} from './request.mjs'
 // label: name of the active environment ('' = none selected); only used to make the error say what to fix
 export function resolve(r,env,label){
  const where=label===undefined?'':label?'. Environment “'+label+'” does not define it; add it under Envs':'. No environment is selected; choose one in the top bar'
  const x=structuredClone(r)
- const sub=s=>s.replace(/{{\s*([^{}]+?)\s*}}/g,(_,name)=>{
+ const lookup=name=>{
    if(!Object.hasOwn(env,name))throw Error('Missing variable '+name+where)
    return String(env[name])
- })
+ }
+ const sub=s=>s.replace(/{{\s*([^{}]+?)\s*}}/g,(_,name)=>lookup(name))
  for(const k of ['url','body','key','secret']){
    if(k==='body'&&!['JSON','Raw'].includes(x.type))continue
    if(['key','secret'].includes(k)&&x.auth==='None')continue
-   x[k]=k==='url'&&x.queryFromParams?query(x.url,x.params,sub):sub(x[k])
+   x[k]=k==='url'&&x.queryFromParams?query(x.url,x.params,sub):k==='body'&&x.type==='JSON'?substituteJson(x.body,lookup):sub(x[k])
  }
  for(const list of [x.headers,...(x.type==='Form'?[x.form]:x.type==='Multipart'?[x.multipart??[]]:[])])
    for(const item of list)if(item.on){item.key=sub(item.key);if(item.kind!=='file')item.value=sub(item.value)}
@@ -133,14 +134,15 @@ export function applyVariable(r,key,value){
  if(r.auth!=='None'){r.key=swap(r.key);r.secret=swap(r.secret)}
  if(r.type==='Raw')r.body=swap(r.body)
  if(r.type==='JSON'){
+   const text=JSON.stringify(value).slice(1,-1) // as written inside a JSON string; resolve() escapes it again
    let out='',from=0,quoted=false,scanned=0
-   for(let i=r.body.indexOf(value);i>=0;i=r.body.indexOf(value,from)){
+   for(let i=r.body.indexOf(text);i>=0;i=r.body.indexOf(text,from)){
      for(;scanned<i;scanned++){
        if(r.body[scanned]==='\\'&&quoted)scanned++
        else if(r.body[scanned]==='"')quoted=!quoted
      }
-     out+=r.body.slice(from,i)+(quoted?(n++,token):value)
-     from=i+value.length
+     out+=r.body.slice(from,i)+(quoted?(n++,token):text)
+     from=i+text.length
    }
    r.body=out+r.body.slice(from)
  }

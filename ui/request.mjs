@@ -171,27 +171,28 @@ export function curl(r){
   if(bytes)throw Error('Multipart cURL export requires reselecting files in another client.')
   return ['curl -g -X',quote(method),quote(url),...headers.map(([k,v])=>'-H '+quote(k+': '+v)),...(body===null?[]:['--data-raw '+quote(body)])].join(' ')
 }
-// Replace {{variables}} so JSON.parse can validate the body that resolve() will send:
-// inside strings the (escaped) value or a placeholder is used; outside, the raw
-// value or null. Unknown variables never make otherwise-valid JSON fail here.
-export function substitutedJsonText(body,values){
-  let substituted='',inString=false,escaped=false
+// Replace {{variables}} in a JSON body. Inside a string the value is escaped, so it stays that string's
+// text and cannot break the JSON or add fields; outside a string it is inserted as JSON.
+// lookup(name, inString) returns the value.
+export function substituteJson(body,lookup){
+  const variable=/{{\s*([^{}]+?)\s*}}/y
+  let out='',inString=false
   for(let i=0;i<body.length;){
-    if(body.startsWith('{{',i)){
-      const end=body.indexOf('}}',i+2)
-      if(end>0){
-        const key=body.slice(i+2,end).trim()
-        const has=Object.hasOwn(values,key)
-        const raw=has?String(values[key]??''):''
-        substituted+=inString?(has?raw.replace(/\\/g,'\\\\').replace(/"/g,'\\"').replace(/\n/g,'\\n'):'x'):(has?raw:'null')
-        i=end+2
-        continue
-      }
+    variable.lastIndex=i
+    const match=body.startsWith('{{',i)?variable.exec(body):null
+    if(match){
+      const value=String(lookup(match[1],inString))
+      out+=inString?JSON.stringify(value).slice(1,-1):value
+      i=variable.lastIndex
+      continue
     }
-    const c=body[i++]
-    substituted+=c
-    if(inString){if(escaped)escaped=false;else if(c==='\\')escaped=true;else if(c==='"')inString=false}
-    else if(c==='"')inString=true
+    if(inString&&body[i]==='\\'){out+=body.slice(i,i+2);i+=2;continue}
+    if(body[i]==='"')inString=!inString
+    out+=body[i++]
   }
-  return substituted
+  return out
+}
+// For validating while typing: unknown variables never make otherwise-valid JSON fail.
+export function substitutedJsonText(body,values){
+  return substituteJson(body,(name,inString)=>Object.hasOwn(values,name)?values[name]:inString?'x':null)
 }

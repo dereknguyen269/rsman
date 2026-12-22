@@ -48,7 +48,7 @@ Finder launches use the rsman application data directory. To open an existing pr
 
 1. Paste a Bash cURL command in the URL field or click Import cURL. Inspect headers, auth and body before sending. The importer handles common DevTools flags and quoted strings. It accepts `--location` but does not follow redirects. It rejects unsupported options, shell expressions and file input. Windows CMD quoting and ANSI-C strings are unsupported. cURL export redacts recognized credentials and environment values; treat it as a template and review before sharing.
 2. Edit query rows or the URL. Toggle rows to omit them. The Form option sends application/x-www-form-urlencoded. Multipart sends text fields and user-selected binary files with an automatically generated boundary (16 MiB total request limit). File contents are session-only; select files again after reopening. JSON bodies must parse after variable substitution.
-3. Open Env to add environments and edit their key/value rows. Select an environment in the top bar. Use the braces button in the URL, params, headers, auth, or body to insert a variable such as {{baseUrl}} or {{token}} at the cursor. Substitution is literal. Supply correctly escaped values for JSON strings and pre-encode reserved characters in URL variables. Form fields are encoded automatically.
+3. Open Env to add environments and edit their key/value rows. Select an environment in the top bar. Use the braces button in the URL, params, headers, auth, or body to insert a variable such as {{baseUrl}} or {{token}} at the cursor. Inside a string in a JSON body, values are escaped automatically, so enter them unescaped (see [Upgrading](#upgrading)). Everywhere else substitution is literal: outside a JSON string the value must be valid JSON, and you must pre-encode reserved characters in URL variables. Form fields are encoded automatically.
 4. Save a named request in a collection or at the workspace root. Right-click a saved request or collection, or use its ellipsis button, to rename, move, duplicate, or delete it. Pin sticks an item to the top of its list, and Favorite collects it in the Favorites section at the top of the sidebar (or Pinned, for pinned items); both are stored as `pinned`/`favorite` on the item in collections.json. Duplicates start unpinned and unfavorited. Click a saved request, then Send. Save updates the original. The plus button creates a tab. Unsaved scratch tabs reopen with recognized credentials redacted; response bodies, raw request bodies, script source and file bytes are not persisted. Tabs opened from a saved request and the last 50 successful exchanges' request templates stay in memory only.
 5. Click Import Postman. Choose a Postman Collection v2.1 JSON or Environment JSON export. Alternatively paste the full JSON and click Preview. Check the list and warnings, then click Import. Existing names get numeric suffixes. Recognized literal credentials are redacted; replace redacted fields with environment references before sending. Disabled environment variables are omitted. Collection variables become a separate environment. Only one environment is active at a time, so combine any required values in Environments. Path parameters with missing values become {{name}} placeholders. Requests with unsupported auth or body modes are skipped. Scripts are never executed.
 6. Read the response as Body, Table, Raw, Headers, Overview or Tests. Table appears for JSON. It shows an array of objects, or the main array inside an object such as `rows`, as a sortable grid with expandable nested values and 200-row paging.
@@ -56,6 +56,19 @@ Finder launches use the rsman application data directory. To open an existing pr
 8. Open Settings… from the rsman menu (⌘,) or the command palette to choose the theme, clear saved drafts, or install the `rsman-run` command.
 
 Import Postman accepts collection v2.1 JSON, nested folders, inherited supported auth, raw, URL-encoded and multipart bodies, headers and query rows. Imported multipart file fields require selecting files locally. Collection variables become a local environment. Check warnings for skipped features. Scripts, advanced authorization, dynamic variables and multi-level variable resolution are outside this build.
+
+## Upgrading
+
+**Variables in JSON bodies are now escaped (change after v0.2.3).** Earlier versions inserted values as they were, so a value used inside a JSON string had to be escaped by hand. rsman, the CLI and load tests now escape it for you. If you escaped values yourself, remove the extra backslashes or they will be sent literally.
+
+| Body | You want to send | Value before | Value now |
+| --- | --- | --- | --- |
+| `{"note":"{{note}}"}` | `say "hi"` | `say \"hi\"` | `say "hi"` |
+| `{"path":"{{path}}"}` | `C:\temp` | `C:\\temp` | `C:\temp` |
+
+A value can no longer add fields by closing the string it is in. To insert a number, object or array, put the variable outside quotes, for example `{"order":{{orderJson}}}`; that value is still inserted as it is and must be valid JSON. Values without quotes, backslashes or control characters are unaffected, and so are Raw, form and multipart bodies, URLs and headers.
+
+This applies to environments, `--env-file` values and captured variables.
 
 ## Storage and privacy
 
