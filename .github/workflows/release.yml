@@ -66,6 +66,9 @@ jobs:
   release:
     needs: build
     if: startsWith(github.ref, 'refs/tags/v')
+    concurrency:
+      group: rsman-release-${{ github.ref }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -74,6 +77,79 @@ jobs:
         with:
           merge-multiple: true
           path: dist
-      - run: find dist -type f -print0 | xargs -0 gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes
+      - name: Publish release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -d '' files < <(find dist -type f -print0)
+          if (( ${#files[@]} == 0 )); then
+            echo "No release artifacts found" >&2
+            exit 1
+          fi
+
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; uploading missing assets only."
+            existing=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets)
+            for file in "${files[@]}"; do
+              name=${file##*/}
+              if jq -e --arg name "$name" '.assets | any(.name == $name)' <<<"$existing" >/dev/null; then
+                echo "Keeping existing asset: $name"
+              else
+                gh release upload "$GITHUB_REF_NAME" "$file" --repo "$GITHUB_REPOSITORY"
+              fi
+            done
+          else
+            gh release create "$GITHUB_REF_NAME" "${files[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+          fi
         env:
           GH_TOKEN: ${{ github.token }}
+
+  # One-time recovery: reuse the verified artifacts from the failed v.0.2.4 release.
+  recover-v024:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before == 'a093b83855a335f540de82f977429acfaaadf521'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    concurrency:
+      group: rsman-release-refs/tags/v.0.2.4
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: v.0.2.4
+      RELEASE_COMMIT: a093b83855a335f540de82f977429acfaaadf521
+      ARTIFACT_RUN: '51034142096'
+    steps:
+      - name: Verify the source of the recovery artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ARTIFACT_RUN" --jq .head_sha)" = "$RELEASE_COMMIT"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq .sha)" = "$RELEASE_COMMIT"
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51034142096
+          pattern: rsman-*
+          merge-multiple: true
+          path: dist
+      - name: Restore missing installers and CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          for extension in dmg exe deb tgz; do
+            shopt -s nullglob
+            files=(dist/*."$extension")
+            test "${#files[@]}" -eq 1
+          done
+          existing=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets)
+          for file in dist/*; do
+            name=${file##*/}
+            if jq -e --arg name "$name" '.assets | any(.name == $name)' <<<"$existing" >/dev/null; then
+              echo "Keeping existing asset: $name"
+            else
+              gh release upload "$RELEASE_TAG" "$file" --repo "$GITHUB_REPOSITORY"
+            fi
+          done
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets
