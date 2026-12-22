@@ -329,3 +329,13 @@ test('a request that cannot be built keeps earlier captures',()=>{
  save({token:'new'})
  assert.equal(chains.values('Dev',{}).token,'new')
 })
+
+test('Basic auth allows an empty password but not missing credentials',()=>{
+ const r=parse('curl -u sk_test: https://example.org')
+ assert.deepEqual(build(r).headers,[['Authorization','Basic '+btoa('sk_test:')]])
+ assert.throws(()=>build({...r,key:''}),/Missing credential/)
+ assert.throws(()=>build({...r,auth:'Bearer'}),/Missing credential/)
+})
+test('cURL import accepts the --location flag that Postman exports',()=>{
+ for(const flag of ['-L','--location'])assert.equal(parse('curl '+flag+" 'https://example.org/a'").url,'https://example.org/a')
+})

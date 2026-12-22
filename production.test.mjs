@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createVault,sealVault,unlockVault,isVault} from './ui/vault.mjs'
-import {safeRequest,safeCurl,safeResponse,redactUrl,redactJson,REDACTED} from './ui/privacy.mjs'
+import {safeRequest,safeCurl,safeResponse,secretValues,redactUrl,redactJson,REDACTED} from './ui/privacy.mjs'
 import {blank,build,sync} from './ui/request.mjs'
 import {resolve,postman} from './ui/workspace.mjs'
 import {multipartBody} from './ui/multipart.mjs'
@@ -94,4 +94,19 @@ test('redaction preserves precise numbers and masks every duplicate sensitive JS
  assert.ok(result.includes('9007199254740993'))
  assert.ok(result.includes('{{token}}'))
  assert.doesNotThrow(()=>JSON.parse(result))
+})
+
+test('a Basic user name without a password is treated as the credential',()=>{
+ const request={...blank(),url:'https://api.example.test/v1',auth:'Basic',key:'sk_synthetic_123',secret:''}
+ const persisted=safeRequest(request,{}, {draft:true})
+ assert.equal(persisted.key,REDACTED)
+ assert.equal(persisted.url,request.url)
+ assert.throws(()=>build(persisted),/redacted/)
+ assert.ok(!safeCurl(request).includes('sk_synthetic_123'))
+ assert.ok(!safeCurl(request).includes(btoa('sk_synthetic_123:')))
+ assert.ok(!safeResponse({headers:[],body:'{"user":"sk_synthetic_123"}'},secretValues(request)).body.includes('sk_synthetic'))
+ assert.equal(safeRequest({...request,key:'api'}).url,request.url) // short names do not blank the URL
+ assert.equal(safeRequest({...request,key:'api'}).key,REDACTED)
+ assert.equal(safeRequest({...request,key:'{{user}}'}).key,'{{user}}')
+ assert.equal(safeRequest({...request,key:'alice',secret:'{{password}}'}).key,'alice')
 })

@@ -85,7 +85,7 @@ export function parse(s){
   let method,json=false
   while(a.length){
     let f=a.shift()
-    if(['--compressed','--globoff','-g','-s','--silent'].includes(f))continue
+    if(['--compressed','--globoff','-g','-s','--silent','-L','--location'].includes(f))continue
     if(/^-[HXubd]./.test(f)){a.unshift(f.slice(2));f=f.slice(0,2)}
     if(f.startsWith('--')&&f.includes('=')){a.unshift(f.slice(f.indexOf('=')+1));f=f.split('=')[0]}
     const take=()=>{if(!a.length)throw Error('Missing value for '+f);return a.shift()}
@@ -128,7 +128,7 @@ export function parse(s){
 }
 export function build(r){
   let url=r.url
-  if([r.url,r.auth==='None'?'':r.secret,['JSON','Raw'].includes(r.type)?r.body:'',...[r.headers,r.params,...(r.type==='Form'?[r.form]:r.type==='Multipart'?[r.multipart]:[])].flatMap(list=>(list??[]).filter(row=>row.on).flatMap(row=>[row.key,row.value]))].some(value=>String(value??'').includes('[REDACTED]')))throw Error('Replace redacted fields with environment variables or new values before sending.')
+  if([r.url,...(r.auth==='None'?[]:[r.key,r.secret]),['JSON','Raw'].includes(r.type)?r.body:'',...[r.headers,r.params,...(r.type==='Form'?[r.form]:r.type==='Multipart'?[r.multipart]:[])].flatMap(list=>(list??[]).filter(row=>row.on).flatMap(row=>[row.key,row.value]))].some(value=>String(value??'').includes('[REDACTED]')))throw Error('Replace redacted fields with environment variables or new values before sending.')
   const headers=enabled(r.headers).map(({key,value})=>[key,value])
   function add(k,v,optional=false){
     if(headers.some(([name])=>name.toLowerCase()===k.toLowerCase())){
@@ -139,7 +139,7 @@ export function build(r){
   }
   if(!/^https?:\/\//i.test(url)||!new URL(url).hostname)throw Error('Enter an HTTP(S) URL')
   if(!/^[A-Za-z]+$/.test(r.method))throw Error('Invalid method')
-  if(r.auth!=='None'&&!r.secret)throw Error('Missing credential')
+  if(r.auth!=='None'&&!r.secret&&!(r.auth==='Basic'&&r.key))throw Error('Missing credential')
   if(r.auth==='Bearer')add('Authorization','Bearer '+r.secret)
   if(r.auth==='Basic')add('Authorization','Basic '+btoa(String.fromCharCode(...new TextEncoder().encode(r.key+':'+r.secret))))
   if(r.auth==='API key'){

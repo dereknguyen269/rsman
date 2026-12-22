@@ -3,11 +3,15 @@ import {blank,query,rows,encode,build} from './request.mjs'
 export const REDACTED = '[REDACTED]'
 const sensitive = key => /authorization|cookie|password|passwd|secret|token|api[-_. ]?key|private[-_. ]?key|credential|session[-_. ]?id|signature/i.test(String(key))
 const placeholder = value => /^\s*{{[^{}]+}}\s*$/.test(String(value))
+// With no password, the Basic user name is itself the credential (for example an API key).
+const keyIsSecret = r => r?.auth==='Basic' && !r.secret && !!r.key && !placeholder(r.key)
 export function secretValues(request, environment = {}) {
   const values = [request?.secret, ...Object.entries(environment).filter(([key])=>sensitive(key)).map(([,value])=>value)]
   for (const list of [request?.headers,request?.params,request?.form,request?.multipart]) {
     for (const row of list ?? []) if (sensitive(row.key)) {values.push(row.value);if(/^Bearer /i.test(row.value??''))values.push(row.value.slice(7))}
   }
+  // Short names are masked in their own field only, so a word like "api" is not blanked everywhere.
+  if(keyIsSecret(request)&&request.key.length>=8)values.push(request.key)
   if(request?.type==='JSON'){
     try{JSON.parse(request.body,(key,value)=>{if(sensitive(key)&&typeof value==='string')values.push(value);return value})}catch{}
   }
@@ -100,7 +104,7 @@ export function safeRequest(request,environment = {},{draft=false}={}) {
   r.form = cleanRows(r.form,secrets)
   r.multipart = (r.multipart??[]).map(row=>({...cleanRows([row],secrets)[0],kind:row.kind==='file'?'file':'text',...(row.kind==='file'&&{value:''})}))
   r.secret = !r.secret||placeholder(r.secret)?r.secret:REDACTED
-  if(r.auth==='Basic')r.key=redactText(r.key,secrets)
+  if(r.auth==='Basic')r.key=keyIsSecret(request)?REDACTED:redactText(r.key,secrets)
   if(r.type==='JSON' && r.body) r.body=redactJson(r.body,secrets)
   else if(r.body)r.body=draft?'':redactText(r.body,secrets)
   if(r.testScript&&!draft)r.testScript=redactText(r.testScript,secrets)
