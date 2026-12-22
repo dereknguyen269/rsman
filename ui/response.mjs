@@ -10,6 +10,18 @@ export function readResponse(raw, elapsed) {
   return {status, statusLine, headers, body, elapsed, bytes: encoder.encode(body).length}
 }
 
+// The desktop app returns {text, base64, size}; base64 is the exact body when it is not UTF-8 text.
+export function readReply({text, base64, size}, elapsed) {
+  const response = readResponse(text, elapsed)
+  if (base64) Object.assign(response, {base64, bytes: size})
+  return response
+}
+
+export function responseType({headers}) {
+  const line = (headers ?? []).find(line => /^content-type:/i.test(line)) ?? ''
+  return line.slice(line.indexOf(':') + 1).split(';')[0].trim().toLowerCase()
+}
+
 export function formatJson(source) {
   JSON.parse(source)
   const tokens=source.match(/"(?:\\.|[^"\\])*"|[{}\[\],:]|[^\s{}\[\],:"]+/g)??[]

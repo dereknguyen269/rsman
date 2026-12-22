@@ -63,7 +63,7 @@ Commit `.pmlite/collections.json` only after reviewing it. It contains shareable
 
 Environment values are stored in an authenticated encrypted vault in `.pmlite/local.json`. On first use or upgrade from an existing plaintext environment file, choose a unique passphrase (at least 12 characters). On restart, unlock the vault; it stays unlocked for the session. If you cancel migration, your existing plaintext file is left untouched. No password recovery is available. Keep `local.json` and `*.tmp` ignored; rotate credentials if legacy data or backups were exposed. The CLI can unlock it using the `RSMAN_VAULT_PASSWORD` environment variable, or use `--env-file` with a CI-provided file instead.
 
-Safe cURL, response and CLI report exports redact recognized credentials and JSON fields; raw response bodies are omitted by default. This is best-effort redaction, not data-loss prevention. Always review output, especially custom field names, scripts and URLs. See [SECURITY.md](SECURITY.md) for the threat model and reporting instructions.
+Safe cURL, response and CLI report exports redact recognized credentials and JSON fields; raw text response bodies are omitted. Saving a binary response writes its original bytes, which cannot be redacted, so rsman asks first. This is best-effort redaction, not data-loss prevention. Always review output, especially custom field names, scripts and URLs. See [SECURITY.md](SECURITY.md) for the threat model and reporting instructions.
 
 If rsman detects that collections changed on disk before saving, it asks you to reload. Reloading preserves the contents of open tabs as unsaved requests.
 
@@ -83,7 +83,7 @@ test("Returns an order", () => response.status === 200 && Boolean(response.json?
 
 Use **⌘K** for the command palette. Type `@` to filter environments or `>` to filter actions. **⌘⇧E** opens the environment filter directly. **⌘L**, **⌘T**, **⌘S**, and **⌘Enter** focus the URL, open a new request, save, and send. **⌘W** closes the current tab, **⌘1**–**⌘9** jump to a tab, and **⌘B** toggles the sidebar. On Windows and Linux use Ctrl.
 
-The theme button in the top bar cycles system, dark, and light themes. While a request is in flight, **Cancel** aborts it and the elapsed time counts up in the response header. Redacted JSON responses can be copied or saved to a file; any response can be searched in place (**Ctrl+F**). The JSON body editor highlights syntax, validates as you type, and formats with **Format JSON**; Raw bodies get the same editor without highlighting. Deleting a row, variable, environment, or tab offers Undo in a toast.
+The theme button in the top bar cycles system, dark, and light themes. While a request is in flight, **Cancel** aborts it and the elapsed time counts up in the response header. Redacted JSON responses can be copied or saved to a file. Binary responses such as images, PDFs and archives are saved unmodified after you confirm, with an extension chosen from Content-Type; other text responses are not saved. Any response can be searched in place (**Ctrl+F**). The JSON body editor highlights syntax, validates as you type, and formats with **Format JSON**; Raw bodies get the same editor without highlighting. Deleting a row, variable, environment, or tab offers Undo in a toast.
 
 ## Collection runner and CI
 

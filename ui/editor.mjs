@@ -1,12 +1,12 @@
 import {createVault,sealVault,unlockVault,isVault,isEnvironmentMap} from './vault.mjs'
-import {safeRequest,safeResponse,safeCurl,secretValues,REDACTED} from './privacy.mjs'
+import {safeRequest,safeResponse,safeCurl,exportResponse,secretValues,REDACTED} from './privacy.mjs'
 import {captureNames,evaluate} from './checks.mjs'
 import {ChainVariables} from './chain.mjs'
 import {renderTests} from './test-editor.mjs'
 import {createEnvironmentEditor,variableToken} from './environment-editor.mjs'
 import {openMenu} from './menu.mjs'
 import {collectionOptions,containsItem,duplicateItem,flaggedItems,moveItem,replaceItem,sortItems,withFlag} from './collections.mjs'
-import {formatJson,readResponse,responseView as drawResponse,formatDuration} from './response.mjs'
+import {formatJson,readReply,responseView as drawResponse,formatDuration} from './response.mjs'
 import {createCompare} from './compare.mjs'
 import {icon} from './icons.mjs'
 import {writeDrafts} from './drafts.mjs'
@@ -1030,7 +1030,7 @@ handler('#send',async()=>{
  },100)
  try{
   const response=await invoke('send_request',{request,requestId:t.sendId})
-  t.response=readResponse(response,Math.round(performance.now()-start))
+  t.response=readReply(response,Math.round(performance.now()-start))
   t.responseError=null
   const scriptRunner=runScripts?async(source,data)=>(await import('./script-runtime.mjs')).runJavaScript(source,data):undefined
   const {results,values}=await evaluate(copy,t.response,{runScript:scriptRunner})
@@ -1148,19 +1148,19 @@ handler('#copyResponse',async()=>{
 })
 handler('#saveResponse',async()=>{
  if(!current?.response)return
- const isJson=current.response.headers.some(line=>/^content-type:.*(?:\/|\+)json\b/i.test(line))
  const slug=(displayTabName(current)||'response').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'response'
- const filename=slug+(isJson?'.json':'.txt')
- const body=safeResponse(current.response,secretValues(current.r,effectiveEnvironment()),effectiveEnvironment()).body
- if(body===REDACTED){toast('Non-JSON response omitted from safe export. Copy selected text manually if you have reviewed it.','info');return}
+ const saved=exportResponse(current.response,secretValues(current.r,effectiveEnvironment()),effectiveEnvironment())
+ if(!saved){toast('Non-JSON response omitted from safe export. Copy selected text manually if you have reviewed it.','info');return}
+ if(saved.raw&&!await ask('This saves the original bytes ('+saved.type+', '+saved.size.toLocaleString()+' bytes). Credentials inside a binary file cannot be redacted. Review it before sharing.',undefined,{title:'Save original binary file?',confirmLabel:'Save original'}))return
+ const filename=slug+saved.extension
  if(invoke){
    try{
-     const path=await invoke('save_response',{filename,content:body})
+     const path=await invoke('save_response',{filename,content:saved.content,base64:saved.base64,size:saved.size})
      if(path)toast('Saved response to '+path)
    }catch(e){toast('Could not save response: '+(e.message??String(e)),'error')}
    return
  }
- const blob=new Blob([body],{type:isJson?'application/json':'text/plain'})
+ const blob=new Blob([saved.base64?Uint8Array.from(atob(saved.base64),c=>c.charCodeAt(0)):saved.content])
  const link=document.createElement('a')
  link.href=URL.createObjectURL(blob)
  link.download=filename

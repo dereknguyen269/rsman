@@ -1,4 +1,5 @@
 import {blank,query,rows,encode,build} from './request.mjs'
+import {responseType} from './response.mjs'
 
 export const REDACTED = '[REDACTED]'
 const sensitive = key => /authorization|cookie|password|passwd|secret|token|api[-_. ]?key|private[-_. ]?key|credential|session[-_. ]?id|signature/i.test(String(key))
@@ -113,10 +114,22 @@ export function safeRequest(request,environment = {},{draft=false}={}) {
 }
 export function safeResponse(response,secrets = [],environment = {}) {
   secrets=[...secrets,...Object.values(environment).filter(v=>typeof v==='string'&&v.length>=3)]
-  return {...response,headers:(response.headers??[]).map(line=>{
+  const {base64:_raw,...rest}=response // the raw copy is unredacted
+  return {...rest,headers:(response.headers??[]).map(line=>{
     const i=line.indexOf(':')
     return i<0?redactText(line,secrets):line.slice(0,i+1)+' '+redactValue(line.slice(0,i),line.slice(i+1).trim(),secrets)
   }),body:redactJson(response.body,secrets)}
+}
+
+const BINARY_EXTENSIONS = {'image/png':'.png','image/jpeg':'.jpg','image/gif':'.gif','image/webp':'.webp','application/pdf':'.pdf','application/zip':'.zip','application/gzip':'.gz'}
+const textual = type => /^text\/|[/+](json|xml|yaml|javascript|x-www-form-urlencoded|x-ndjson|graphql)$/.test(type)
+// What Save may write: redacted JSON, or the original bytes of a binary file (raw: true, needs the
+// user's confirmation because it cannot be redacted). Null for other text, which may hold credentials.
+export function exportResponse(response,secrets = [],environment = {}) {
+  const type=responseType(response), content=safeResponse(response,secrets,environment).body
+  if(content!==REDACTED)return {raw:false,type,content,base64:null,size:null,extension:/[/+]json$/.test(type)?'.json':'.txt'}
+  if(!Object.hasOwn(BINARY_EXTENSIONS,type)&&(!response.base64||textual(type)))return null
+  return {raw:true,type:type||'unknown type',content:response.body,base64:response.base64??null,size:response.bytes,extension:BINARY_EXTENSIONS[type]??'.bin'}
 }
 
 const quote = s => "'"+String(s).replaceAll("'","'\\''")+"'"

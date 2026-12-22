@@ -378,3 +378,15 @@ test('exact JSON numbers work without JSON.rawJSON or JSON.parse source access',
    if(isRaw)Object.defineProperty(JSON,'isRawJSON',isRaw)
  }
 })
+
+test('binary replies keep their exact bytes, size and file type',async()=>{
+ const {readReply,responseType}=await import('./ui/response.mjs')
+ const bytes=Buffer.from([0x89,0x50,0x4e,0x47,0xff])
+ const image=readReply({text:'HTTP/1.1 200 OK\ncontent-type: Image/PNG; x=1\n\n'+bytes.toString('utf8'),base64:bytes.toString('base64'),size:5},1)
+ assert.equal(image.bytes,5)
+ assert.deepEqual(Buffer.from(image.base64,'base64'),bytes)
+ assert.equal(responseType(image),'image/png')
+ const text=readReply({text:'HTTP/1.1 200 OK\ncontent-type: application/json\n\n{}',base64:null,size:2},1)
+ assert.equal(text.base64,undefined)
+ assert.equal(text.bytes,2)
+})

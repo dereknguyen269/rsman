@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createVault,sealVault,unlockVault,isVault} from './ui/vault.mjs'
-import {safeRequest,safeCurl,safeResponse,secretValues,redactUrl,redactJson,REDACTED} from './ui/privacy.mjs'
+import {safeRequest,safeCurl,safeResponse,exportResponse,secretValues,redactUrl,redactJson,REDACTED} from './ui/privacy.mjs'
 import {blank,build,sync} from './ui/request.mjs'
 import {resolve,postman} from './ui/workspace.mjs'
 import {writeDrafts} from './ui/drafts.mjs'
@@ -122,4 +122,23 @@ test('drafts are redacted, never hold responses, and report a refused write',()=
  for(const text of ['synthetic-token-123','private body','cHJpdmF0ZQ==','response'])assert.ok(!stored.text.includes(text),text)
  assert.equal(JSON.parse(stored.text).tabs[0].r.url,'https://example.test')
  assert.equal(writeDrafts({setItem(){throw Error('QuotaExceededError')}},[tab],0,{}),false)
+})
+
+test('saving redacts JSON, needs confirmation for binary files and refuses other text',()=>{
+ const base64=Buffer.from([0x89,0x50,0xff]).toString('base64')
+ const reply=(type,body,raw)=>({headers:type?['Content-Type: '+type]:[],body,bytes:3,...(raw&&{base64:raw})})
+ const json=exportResponse(reply('application/json','{"token":"synthetic-token","ok":true}'))
+ assert.equal(json.raw,false)
+ assert.equal(json.extension,'.json')
+ assert.ok(!json.content.includes('synthetic-token'))
+ const image=exportResponse(reply('image/png','\ufffdP\ufffd',base64))
+ assert.deepEqual([image.raw,image.base64,image.size,image.extension],[true,base64,3,'.png'])
+ assert.equal(exportResponse(reply('application/x-custom','x',base64)).extension,'.bin')
+ assert.equal(exportResponse(reply('application/pdf','%PDF')).extension,'.pdf')
+ for(const type of ['text/plain; charset=latin1','text/html','application/json','application/problem+json','application/xml'])
+   assert.equal(exportResponse(reply(type,'token=\ufffd',base64)),null,type)
+ assert.equal(exportResponse(reply('text/plain','plain text')),null)
+ assert.ok(!('base64' in safeResponse(reply('image/png','x',base64)))) // copies and CLI reports never include raw bytes
+ const same=exportResponse(reply('application/json','{"token":"synthetic-token"}',base64))
+ assert.equal(same.base64,null) // JSON always takes the redacted path
 })
