@@ -349,3 +349,32 @@ test('k6 scripts keep repeated headers, do not follow redirects, and runs compar
   assert.equal(runSignature([req], stages), runSignature([{...req, name: 'x'}], [{...stages[0]}]))
   assert.notEqual(runSignature([req], stages), runSignature([req], [{seconds: 1, target: 50}]))
 })
+
+test('table data keeps nulls and large IDs',async()=>{
+ const {tableData}=await import('./ui/response.mjs')
+ const {stringifyExact}=await import('./ui/exact-json.mjs')
+ const table=body=>tableData({headers:['content-type: application/json'],body})
+ const {rows}=table('[{"id":9007199254740993,"x":null},{"id":1,"y":{"n":9007199254740993}}]')
+ assert.deepEqual(rows[0],['9007199254740993',null,''])
+ assert.equal(rows[1][0],1)
+ assert.equal(stringifyExact(rows[1][2]),'{"n":9007199254740993}')
+ assert.deepEqual(table('{"id":9007199254740993,"x":null}').rows,[['id','9007199254740993'],['x',null]])
+ assert.equal(table('[9007199254740993]'),null)
+})
+test('exact JSON numbers work without JSON.rawJSON or JSON.parse source access',async()=>{
+ const text='{"id":-9007199254740993,"d":0.12345678901234567891,"big":1e999,"list":[12345678901234567890,1],"s":"9007199254740993 \\" 1e999","9007199254740993":1.5,"e":1e3}'
+ const expected='{"id":-9007199254740993,"d":0.12345678901234567891,"big":1e999,"list":[12345678901234567890,1],"s":"9007199254740993 \\" 1e999","9007199254740993":1.5,"e":1000}'
+ const parse=JSON.parse, raw=Object.getOwnPropertyDescriptor(JSON,'rawJSON'), isRaw=Object.getOwnPropertyDescriptor(JSON,'isRawJSON')
+ try{
+   delete JSON.rawJSON;delete JSON.isRawJSON
+   JSON.parse=(source,reviver)=>parse(source,reviver&&function(key,value){return reviver.call(this,key,value)}) // no context argument
+   const {parseExact,stringifyExact}=await import('./ui/exact-json.mjs?old-webview')
+   assert.equal(stringifyExact(parseExact(text)),expected)
+   assert.throws(()=>parseExact('{"id":0123456789012345678}'),SyntaxError)
+   assert.equal(parseExact('[1,2.5]')[1],2.5)
+ }finally{
+   JSON.parse=parse
+   if(raw)Object.defineProperty(JSON,'rawJSON',raw)
+   if(isRaw)Object.defineProperty(JSON,'isRawJSON',isRaw)
+ }
+})

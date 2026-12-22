@@ -36,6 +36,7 @@
     "ui/checks.mjs",
     "ui/request.mjs",
     "ui/response.mjs",
+    "ui/exact-json.mjs",
     "ui/workspace.mjs",
     "ui/script-runtime.mjs",
     "ui/script-licenses.txt",
