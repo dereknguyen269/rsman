@@ -339,3 +339,13 @@ test('Basic auth allows an empty password but not missing credentials',()=>{
 test('cURL import accepts the --location flag that Postman exports',()=>{
  for(const flag of ['-L','--location'])assert.equal(parse('curl '+flag+" 'https://example.org/a'").url,'https://example.org/a')
 })
+
+test('k6 scripts keep repeated headers, do not follow redirects, and runs compare by requests and stages', async () => {
+  const {k6Script, runSignature} = await import('./ui/k6.mjs')
+  const stages = [{seconds: 1, target: 1}], req = {method: 'GET', url: 'https://a.test', headers: [['X-A', '1'], ['x-a', '2'], ['Cookie', 'a=1'], ['Cookie', 'b=2']], body: null}
+  const script = k6Script(req, {stages})
+  assert.ok(script.includes('"headers":{"X-A":"1, 2","Cookie":"a=1; b=2"}'))
+  assert.match(script, /redirects:0/)
+  assert.equal(runSignature([req], stages), runSignature([{...req, name: 'x'}], [{...stages[0]}]))
+  assert.notEqual(runSignature([req], stages), runSignature([req], [{seconds: 1, target: 50}]))
+})
