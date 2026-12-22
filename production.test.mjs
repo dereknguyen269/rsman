@@ -4,6 +4,7 @@ import {createVault,sealVault,unlockVault,isVault} from './ui/vault.mjs'
 import {safeRequest,safeCurl,safeResponse,secretValues,redactUrl,redactJson,REDACTED} from './ui/privacy.mjs'
 import {blank,build,sync} from './ui/request.mjs'
 import {resolve,postman} from './ui/workspace.mjs'
+import {writeDrafts} from './ui/drafts.mjs'
 import {multipartBody} from './ui/multipart.mjs'
 import {k6Script,summarize,validate} from './ui/k6.mjs'
 
@@ -109,4 +110,16 @@ test('a Basic user name without a password is treated as the credential',()=>{
  assert.equal(safeRequest({...request,key:'api'}).key,REDACTED)
  assert.equal(safeRequest({...request,key:'{{user}}'}).key,'{{user}}')
  assert.equal(safeRequest({...request,key:'alice',secret:'{{password}}'}).key,'alice')
+})
+
+test('drafts are redacted, never hold responses, and report a refused write',()=>{
+ let stored
+ const storage={setItem:(key,text)=>{stored={key,text}}}
+ const r={...blank(),url:'https://example.test',auth:'Bearer',secret:'synthetic-token-123'}
+ const tab={name:'Call synthetic-token-123',r,response:{body:'private body',base64:'cHJpdmF0ZQ=='}}
+ assert.equal(writeDrafts(storage,[tab],0,{}),true)
+ assert.equal(stored.key,'rsman.drafts.v2')
+ for(const text of ['synthetic-token-123','private body','cHJpdmF0ZQ==','response'])assert.ok(!stored.text.includes(text),text)
+ assert.equal(JSON.parse(stored.text).tabs[0].r.url,'https://example.test')
+ assert.equal(writeDrafts({setItem(){throw Error('QuotaExceededError')}},[tab],0,{}),false)
 })

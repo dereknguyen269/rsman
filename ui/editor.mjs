@@ -1,5 +1,5 @@
 import {createVault,sealVault,unlockVault,isVault,isEnvironmentMap} from './vault.mjs'
-import {safeRequest,safeResponse,safeCurl,secretValues,redactText,REDACTED} from './privacy.mjs'
+import {safeRequest,safeResponse,safeCurl,secretValues,REDACTED} from './privacy.mjs'
 import {captureNames,evaluate} from './checks.mjs'
 import {ChainVariables} from './chain.mjs'
 import {renderTests} from './test-editor.mjs'
@@ -9,6 +9,7 @@ import {collectionOptions,containsItem,duplicateItem,flaggedItems,moveItem,repla
 import {formatJson,readResponse,responseView as drawResponse,formatDuration} from './response.mjs'
 import {createCompare} from './compare.mjs'
 import {icon} from './icons.mjs'
+import {writeDrafts} from './drafts.mjs'
 import {createLoadTest} from './load-test.mjs'
 import {blank,parse,sync,query,build,curl,substitutedJsonText} from './request.mjs'
 import {resolve,previewPostman,applyVariable} from "./workspace.mjs"
@@ -371,9 +372,14 @@ const chains=new ChainVariables()
 let scriptEnabled=false
 const scriptAccess={enabled:()=>scriptEnabled,set:value=>{scriptEnabled=value}}
 function effectiveEnvironment(scope=env.value){return chains.values(scope,envs[scope])}
+let draftsStored=true
 function saveDrafts(){ // unsaved scratch tabs survive a reload; tabs opened from a saved request are not kept
  if(!ready)return
- try{localStorage.setItem('rsman.drafts.v2',JSON.stringify({tabs:tabs.filter(t=>!t.source).map(t=>({name:redactText(t.name,secretValues(t.r,effectiveEnvironment())),r:safeRequest(t.r,effectiveEnvironment(),{draft:true})})),active:Math.max(0,tabs.filter(t=>!t.source).indexOf(current))}))}catch{}
+ const scratch=tabs.filter(t=>!t.source)
+ let stored=false
+ try{stored=writeDrafts(localStorage,scratch,Math.max(0,scratch.indexOf(current)),effectiveEnvironment())}catch{}
+ if(!stored&&draftsStored)toast('Unsaved tabs could not be stored and will be lost on reload. Save them to a collection.','error')
+ draftsStored=stored
 }
 function refreshFooter(){
  const footerEnv=$('#footerEnv'),footerState=$('#footerState')
