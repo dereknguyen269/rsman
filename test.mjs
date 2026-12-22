@@ -407,3 +407,47 @@ test('applying a variable to a JSON body round-trips escaped text',async()=>{
  assert.equal(r.body,'{"a":"{{v}}"}')
  assert.deepEqual(JSON.parse(resolve(r,{v:'say "hi"\nnow'}).body),{a:'say "hi"\nnow'})
 })
+
+test('saving keeps header variables and never stores a second copy of the body',async()=>{
+ const {safeRequest}=await import('./ui/privacy.mjs')
+ const {parse,blank,build}=await import('./ui/request.mjs')
+ const header=value=>safeRequest({...blank(),url:'https://a.test',headers:[{key:'Authorization',value,on:true}]}).headers[0].value
+ for(const value of ['Bearer {{token}}','Token {{ token }}','{{token}}'])assert.equal(header(value),value)
+ for(const value of ['Bearer abc123','Bearer {{a}} abc123'])assert.equal(header(value),'[REDACTED]')
+ for(const body of ['{"password":"hunter2&x=hunter3"}','{"pass":"hunter2"}','{"db_pwd":"hunter2"}']){
+  const request=parse(`curl https://a.test -H 'Content-Type: application/json' -d '${body}'`)
+  assert.doesNotMatch(JSON.stringify(safeRequest(request)),/hunter/)
+ }
+ const stale={...blank(),url:'https://a.test',type:'JSON',body:'{}',form:[{key:'old hunter2',value:'',on:true}]}
+ assert.doesNotMatch(JSON.stringify(safeRequest(stale)),/hunter/)
+ assert.equal(parse("curl https://a.test -d 'a=1&b=2'").form.length,2)
+ assert.equal(safeRequest({...blank(),type:'JSON',body:'{"compass":"north"}'}).body,'{"compass":"north"}')
+})
+
+test('unsaved edits to a saved request come back without erasing what drafts omit',async()=>{
+ const {writeDrafts,relink,pathOf,fingerprint}=await import('./ui/drafts.mjs')
+ const {blank}=await import('./ui/request.mjs')
+ const saved={name:'Login',request:{...blank(),url:'https://a.test',type:'Raw',body:'keep me',testScript:'keep()',assertions:[{target:'json',operator:'equals',path:'/id',expected:'7'}]}}
+ const folders=[{name:'API',items:[saved]}]
+ let stored
+ writeDrafts({setItem:(_,value)=>stored=value},[{name:'Login',r:{...saved.request,url:'https://a.test/edited'},source:saved,path:pathOf(folders,saved)}],0,{})
+ assert.doesNotMatch(stored,/keep/)
+ const [draft]=JSON.parse(stored).tabs
+ const linked=relink(folders,draft)
+ assert.equal(linked.source,saved)
+ assert.deepEqual(linked.r,{...saved.request,url:'https://a.test/edited'})
+ assert.equal(relink([{name:'API',items:[saved,{...saved}]}],draft),null) // ambiguous
+ assert.equal(relink([{name:'API',items:[{name:'Login',request:{...saved.request,method:'PUT'}}]}],draft),null) // changed on disk
+ assert.equal(fingerprint({...blank(),assertions:[],queryFromParams:false}),fingerprint(blank()))
+})
+
+test('smoke load tests pause between requests and binary bodies are not printed',async()=>{
+ const {k6Script,TEMPLATES,runSignature}=await import('./ui/k6.mjs')
+ const req={method:'GET',url:'https://a.test',headers:[],body:null}
+ assert.match(k6Script(req,TEMPLATES.smoke),/sleep\(1\)/)
+ assert.doesNotMatch(k6Script(req,TEMPLATES.load),/sleep/)
+ assert.notEqual(runSignature([req],TEMPLATES.smoke.stages,1),runSignature([req],TEMPLATES.smoke.stages))
+ const {bodyText}=await import('./ui/response.mjs')
+ assert.match(bodyText({headers:['content-type: image/png'],body:'\ufffdPNG',base64:'iVA=',bytes:70}),/Binary response \(image\/png, 70 B\)/)
+ assert.equal(bodyText({headers:['content-type: text/html'],body:'caf\ufffd',base64:'Y2Fm6Q=='}),'caf\ufffd')
+})

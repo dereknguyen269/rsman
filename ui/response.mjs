@@ -22,6 +22,16 @@ export function responseType({headers}) {
   return line.slice(line.indexOf(':') + 1).split(';')[0].trim().toLowerCase()
 }
 
+export const textual = type => /^text\/|[/+](json|xml|yaml|javascript|x-www-form-urlencoded|x-ndjson|graphql)$/.test(type)
+
+// base64 means the body is not UTF-8; unless it claims to be text, printing it shows garbage.
+export function bodyText(response) {
+  const type = responseType(response)
+  return response.base64 && !textual(type)
+    ? `Binary response (${type || 'unknown type'}, ${formatSize(response.bytes)}). Use Save to write the file.`
+    : response.body
+}
+
 export function formatJson(source) {
   JSON.parse(source)
   const tokens=source.match(/"(?:\\.|[^"\\])*"|[{}\[\],:]|[^\s{}\[\],:"]+/g)??[]
@@ -239,12 +249,12 @@ function prettyJson(response) {
 }
 
 export function bodyLines(response) {
-  return (prettyJson(response) ?? response.body).split('\n')
+  return (prettyJson(response) ?? bodyText(response)).split('\n')
 }
 
 export function renderBody(target, response) {
   const json = prettyJson(response)
-  if (json === null) { target.textContent = response.body || 'Empty response body.'; return }
+  if (json === null) { target.textContent = bodyText(response) || 'Empty response body.'; return }
   target.append(highlightJson(json))
 }
 
@@ -331,7 +341,7 @@ export function responseView(tab) {
   meta.textContent = duration + ' · ' + size
   output.replaceChildren()
   if (responseTab === 'Headers') renderHeaders(output, response)
-  else if (responseTab === 'Raw') output.textContent = response.body
+  else if (responseTab === 'Raw') output.textContent = bodyText(response)
   else if (responseTab === 'Table') renderTable(output, response)
   else if (responseTab === 'Tests') {
     if (!tab.testResults?.length) output.textContent = 'Add assertions or captures in the request’s Tests tab.'

@@ -1,9 +1,10 @@
 import {blank,query,rows,encode,build} from './request.mjs'
-import {responseType} from './response.mjs'
+import {responseType,textual} from './response.mjs'
 
 export const REDACTED = '[REDACTED]'
-const sensitive = key => /authorization|cookie|password|passwd|secret|token|api[-_. ]?key|private[-_. ]?key|credential|session[-_. ]?id|signature/i.test(String(key))
-const placeholder = value => /^\s*{{[^{}]+}}\s*$/.test(String(value))
+const sensitive = key => /authorization|cookie|password|passwd|secret|token|api[-_. ]?key|private[-_. ]?key|credential|session[-_. ]?id|signature|passphrase|(?:^|[-_. ])(?:pass|pwd)$/i.test(String(key))
+// A variable, optionally after an auth scheme, holds no literal secret.
+const placeholder = value => /^\s*(?:(?:Bearer|Token|Basic|ApiKey)\s+)?{{[^{}]+}}\s*$/i.test(String(value))
 // With no password, the Basic user name is itself the credential (for example an API key).
 const keyIsSecret = r => r?.auth==='Basic' && !r.secret && !!r.key && !placeholder(r.key)
 export function secretValues(request, environment = {}) {
@@ -102,7 +103,7 @@ export function safeRequest(request,environment = {},{draft=false}={}) {
   r.params = cleanRows(r.params,secrets)
   if(r.queryFromParams)r.url=query(r.url,r.params)
   r.headers = cleanRows(r.headers,secrets)
-  r.form = cleanRows(r.form,secrets)
+  r.form = r.type==='Form'?cleanRows(r.form,secrets):[]
   r.multipart = (r.multipart??[]).map(row=>({...cleanRows([row],secrets)[0],kind:row.kind==='file'?'file':'text',...(row.kind==='file'&&{value:''})}))
   r.secret = !r.secret||placeholder(r.secret)?r.secret:REDACTED
   if(r.auth==='Basic')r.key=keyIsSecret(request)?REDACTED:redactText(r.key,secrets)
@@ -122,7 +123,6 @@ export function safeResponse(response,secrets = [],environment = {}) {
 }
 
 const BINARY_EXTENSIONS = {'image/png':'.png','image/jpeg':'.jpg','image/gif':'.gif','image/webp':'.webp','application/pdf':'.pdf','application/zip':'.zip','application/gzip':'.gz'}
-const textual = type => /^text\/|[/+](json|xml|yaml|javascript|x-www-form-urlencoded|x-ndjson|graphql)$/.test(type)
 // What Save may write: redacted JSON, or the original bytes of a binary file (raw: true, needs the
 // user's confirmation because it cannot be redacted). Null for other text, which may hold credentials.
 export function exportResponse(response,secrets = [],environment = {}) {

@@ -9,7 +9,7 @@ import {collectionOptions,containsItem,duplicateItem,flaggedItems,moveItem,repla
 import {formatJson,readReply,responseView as drawResponse,formatDuration} from './response.mjs'
 import {createCompare} from './compare.mjs'
 import {icon} from './icons.mjs'
-import {writeDrafts} from './drafts.mjs'
+import {writeDrafts,relink,pathOf,fingerprint} from './drafts.mjs'
 import {createLoadTest} from './load-test.mjs'
 import {blank,parse,sync,query,build,curl,substitutedJsonText} from './request.mjs'
 import {resolve,previewPostman,applyVariable} from "./workspace.mjs"
@@ -167,6 +167,7 @@ async function upgradeBodyEditor(textarea,picker){
    textarea.upgradedElement=ed
    currentBodyEditor=ed
    const hadFocus=document.activeElement===textarea
+   textarea.parentElement?.querySelector('.format-json')?.remove() // the editor has its own
    textarea.replaceWith(ed)
    validateBody()
    if(hadFocus)ed.view?.focus()
@@ -252,6 +253,7 @@ function render(){
       if(r.type==='JSON'){
         const format=element(tools,'button','Format JSON')
         format.type='button'
+        format.className='format-json'
         format.onclick=()=>formatBody()
       }
       const e=element(main,'textarea')
@@ -373,11 +375,11 @@ let scriptEnabled=false
 const scriptAccess={enabled:()=>scriptEnabled,set:value=>{scriptEnabled=value}}
 function effectiveEnvironment(scope=env.value){return chains.values(scope,envs[scope])}
 let draftsStored=true
-function saveDrafts(){ // unsaved scratch tabs survive a reload; tabs opened from a saved request are not kept
+function saveDrafts(){ // unsaved tabs, including edited saved requests, survive a reload
  if(!ready)return
- const scratch=tabs.filter(t=>!t.source)
+ const scratch=tabs.filter(t=>!t.source||isDirtyTab(t)).map(t=>t.source?{...t,tab:t,path:pathOf(folders,t.source)}:t)
  let stored=false
- try{stored=writeDrafts(localStorage,scratch,Math.max(0,scratch.indexOf(current)),effectiveEnvironment())}catch{}
+ try{stored=writeDrafts(localStorage,scratch,Math.max(0,scratch.findIndex(t=>(t.tab??t)===current)),effectiveEnvironment())}catch{}
  if(!stored&&draftsStored)toast('Unsaved tabs could not be stored and will be lost on reload. Save them to a collection.','error')
  draftsStored=stored
 }
@@ -447,7 +449,6 @@ function openTab(name,request=blank(),source=null){
  tabs.push(t);activate(t)
 }
 function isDirtyTab(t){
- const fingerprint=request=>JSON.stringify(request,(key,value)=>key==='content'&&value instanceof Uint8Array?'file:'+value.byteLength:value)
  return fingerprint(t.r)!==fingerprint(t.source?.request??blank())
 }
 function displayTabName(t){
@@ -689,7 +690,7 @@ function openCollectionDialog(mode,item=null){
  $('#itemNameField').hidden=isMove
  itemName.required=!isMove
  $('#itemNameLabel').textContent=(kind==='request'?'Request':'Collection')+' name'
- itemName.value=isRename?item.name:isRequest?current.name:''
+ itemName.value=isRename?item.name:isRequest?displayTabName(current):''
  $('#parentField').hidden=isRename
  $('#commitCollection').textContent=isRename?'Rename':isMove?'Move':isRequest?'Save':'Create'
  parentCollection.replaceChildren(new Option('Workspace root',''))
@@ -1297,6 +1298,9 @@ searchInput.onkeydown=event=>{
  if(event.key==='ArrowDown'||event.key==='ArrowUp'){
    event.preventDefault()
    selectPalette(paletteIndex+(event.key==='ArrowDown'?1:-1))
+ }else if(event.key==='Escape'){
+   event.preventDefault() // a search input otherwise keeps Escape for clearing itself
+   searchDialog.close()
  }else if(event.key==='Enter'){
    event.preventDefault()
    searchResults.querySelector('[aria-selected=true]')?.click()
@@ -1371,11 +1375,16 @@ try{setSidebar(localStorage.getItem('rsman.sidebar')!=='0')}catch{setSidebar(tru
  try{saved=JSON.parse(localStorage.getItem('rsman.drafts.v2')??localStorage.getItem('rsman.drafts'))}catch{}
  try{localStorage.removeItem('rsman.drafts');localStorage.removeItem('rsman.loadRuns')}catch{}
  const drafts=saved?.tabs?.filter(d=>d?.r&&typeof d.r==='object')??[]
- if(drafts.length){for(const d of drafts){openTab(d.name||'Untitled',{...blank(),...safeRequest(d.r,{}, {draft:true})})};activate(tabs[Math.min(saved.active||0,tabs.length-1)])}
+ if(drafts.length){for(const d of drafts){openTab(d.name||'Untitled',{...blank(),...safeRequest(d.r,{}, {draft:true})});tabs.at(-1).draft=d};activate(tabs[Math.min(saved.active||0,tabs.length-1)])}
  else openTab('Untitled')
 }
 try{
  await loadCollections()
+ for(const t of tabs){
+   const linked=t.draft&&relink(folders,t.draft,t.r)
+   delete t.draft
+   if(linked){Object.assign(t,{source:linked.source,name:linked.source.name,r:linked.r});if(t===current){r=t.r;render()}}
+ }
  const prefs=JSON.parse(await api('local'))
  vaultEnvelope=prefs
  if(Object.keys(prefs).length){try{await openVault(prefs)}catch(e){toast(e.message??String(e),'error')}}
