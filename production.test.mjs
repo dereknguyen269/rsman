@@ -133,8 +133,10 @@ test('saving redacts JSON, needs confirmation for binary files and refuses other
  assert.ok(!json.content.includes('synthetic-token'))
  const image=exportResponse(reply('image/png','\ufffdP\ufffd',base64))
  assert.deepEqual([image.raw,image.base64,image.size,image.extension],[true,base64,3,'.png'])
+ assert.equal(image.content,null) // the lossy text is not sent along with the original bytes
  assert.equal(exportResponse(reply('application/x-custom','x',base64)).extension,'.bin')
  assert.equal(exportResponse(reply('application/pdf','%PDF')).extension,'.pdf')
+ assert.equal(exportResponse(reply('application/pdf','%PDF')).content,'%PDF')
  for(const type of ['text/plain; charset=latin1','text/html','application/json','application/problem+json','application/xml'])
    assert.equal(exportResponse(reply(type,'token=\ufffd',base64)),null,type)
  assert.equal(exportResponse(reply('text/plain','plain text')),null)

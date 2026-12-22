@@ -129,7 +129,8 @@ export function exportResponse(response,secrets = [],environment = {}) {
   const type=responseType(response), content=safeResponse(response,secrets,environment).body
   if(content!==REDACTED)return {raw:false,type,content,base64:null,size:null,extension:/[/+]json$/.test(type)?'.json':'.txt'}
   if(!Object.hasOwn(BINARY_EXTENSIONS,type)&&(!response.base64||textual(type)))return null
-  return {raw:true,type:type||'unknown type',content:response.body,base64:response.base64??null,size:response.bytes,extension:BINARY_EXTENSIONS[type]??'.bin'}
+  const base64=response.base64??null // with the original bytes there is no need to send the lossy text too
+  return {raw:true,type:type||'unknown type',content:base64?null:response.body,base64,size:response.bytes,extension:BINARY_EXTENSIONS[type]??'.bin'}
 }
 
 const quote = s => "'"+String(s).replaceAll("'","'\\''")+"'"

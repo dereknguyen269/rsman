@@ -65,6 +65,19 @@ fn decode_body(data: &str, size: Option<usize>) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+/// The bytes to save, limited by the size of the data actually written: the original bytes when there
+/// are any, otherwise the text. Lossy text can be three times larger than the binary body it came from.
+fn save_data(content: Option<String>, bytes: Option<Vec<u8>>, base64: Option<String>, size: Option<usize>) -> Result<Vec<u8>, String> {
+    let data = match (base64, bytes, content) {
+        (Some(encoded), _, _) => decode_body(&encoded, size)?,
+        (None, Some(bytes), _) => bytes,
+        (None, None, Some(text)) => text.into_bytes(),
+        (None, None, None) => return Err("There is no response data to save".into()),
+    };
+    if data.len() > LIMIT { return Err("Response exceeds 16 MiB".into()); }
+    Ok(data)
+}
+
 fn default_headers() -> HeaderMap {
     let mut headers = HeaderMap::new();
     headers.insert(USER_AGENT, HeaderValue::from_static(concat!("rsman/", env!("CARGO_PKG_VERSION"))));
@@ -362,15 +375,14 @@ fn response_filename(filename: &str) -> String {
 }
 
 #[tauri::command]
-async fn save_response(app: tauri::AppHandle, filename: String, content: String, bytes: Option<Vec<u8>>, base64: Option<String>, size: Option<usize>) -> Result<String, String> {
-    let bytes = match base64 { Some(data) => Some(decode_body(&data, size)?), None => bytes };
-    if content.len() > LIMIT || bytes.as_ref().is_some_and(|b| b.len() > LIMIT) { return Err("Response exceeds 16 MiB".into()); }
+async fn save_response(app: tauri::AppHandle, filename: String, content: Option<String>, bytes: Option<Vec<u8>>, base64: Option<String>, size: Option<usize>) -> Result<String, String> {
+    let data = save_data(content, bytes, base64, size)?;
     let mut dialog = app.dialog().file().set_file_name(response_filename(&filename));
     if let Ok(downloads) = app.path().download_dir() { dialog = dialog.set_directory(downloads); }
     // Empty string means the user cancelled the dialog.
     let Some(path) = dialog.blocking_save_file() else { return Ok(String::new()) };
     let path = path.into_path().map_err(message)?;
-    fs::write(&path, bytes.as_deref().unwrap_or(content.as_bytes())).map_err(message)?;
+    fs::write(&path, data).map_err(message)?;
     Ok(path.to_string_lossy().into_owned())
 }
 
@@ -501,6 +513,23 @@ mod tests {
         assert!(decode_body("not base64!", Some(1)).is_err());
         assert!(decode_body(&BASE64.encode(vec![0; LIMIT + 1]), Some(LIMIT + 1)).is_err());
         assert_eq!(decode_body(&BASE64.encode(vec![0; LIMIT]), Some(LIMIT)).unwrap().len(), LIMIT);
+    }
+
+    #[test]
+    fn save_limit_applies_to_the_data_that_is_written() {
+        // 6 MiB of 0xff becomes 18 MiB of replacement characters as text.
+        let original = vec![0xff; 6 * 1024 * 1024];
+        let Reply { text, base64, size } = reply(String::new(), &original);
+        assert!(text.len() > LIMIT);
+        assert_eq!(save_data(None, None, base64.clone(), Some(size)).unwrap(), original);
+        assert_eq!(save_data(Some(text.clone()), None, base64, Some(size)).unwrap(), original);
+        assert_eq!(save_data(Some(text.clone()), Some(original.clone()), None, None).unwrap(), original);
+
+        assert!(save_data(Some(text), None, None, None).is_err());
+        assert_eq!(save_data(Some("x".repeat(LIMIT)), None, None, None).unwrap().len(), LIMIT);
+        assert!(save_data(Some("x".repeat(LIMIT + 1)), None, None, None).is_err());
+        assert!(save_data(None, Some(vec![0; LIMIT + 1]), None, None).is_err());
+        assert!(save_data(None, None, None, None).is_err());
     }
 
     #[test]
