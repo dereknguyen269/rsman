@@ -40,6 +40,7 @@
       "../ui/workspace.mjs": "ui/workspace.mjs",
       "../ui/checks.mjs": "ui/checks.mjs",
       "../ui/response.mjs": "ui/response.mjs",
+      "../ui/exact-json.mjs": "ui/exact-json.mjs",
       "../ui/chain.mjs": "ui/chain.mjs",
       "../ui/script-runtime.mjs": "ui/script-runtime.mjs",
       "../ui/multipart.mjs": "ui/multipart.mjs",

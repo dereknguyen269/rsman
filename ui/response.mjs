@@ -1,3 +1,4 @@
+import {ExactNumber,parseExact,stringifyExact} from './exact-json.mjs'
 const encoder = new TextEncoder()
 
 export function readResponse(raw, elapsed) {
@@ -7,6 +8,18 @@ export function readResponse(raw, elapsed) {
   const [statusLine, ...headers] = head.split('\n')
   const status = statusLine.replace(/^HTTP\/\S+\s+/, '')
   return {status, statusLine, headers, body, elapsed, bytes: encoder.encode(body).length}
+}
+
+// The desktop app returns {text, base64, size}; base64 is the exact body when it is not UTF-8 text.
+export function readReply({text, base64, size}, elapsed) {
+  const response = readResponse(text, elapsed)
+  if (base64) Object.assign(response, {base64, bytes: size})
+  return response
+}
+
+export function responseType({headers}) {
+  const line = (headers ?? []).find(line => /^content-type:/i.test(line)) ?? ''
+  return line.slice(line.indexOf(':') + 1).split(';')[0].trim().toLowerCase()
 }
 
 export function formatJson(source) {
@@ -54,23 +67,25 @@ function makeTable(cls, columns, rows) {
 }
 
 const tableCache = new WeakMap()
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value) && !(value instanceof ExactNumber)
+const cell = value => value === undefined ? '' : value instanceof ExactNumber ? value.text : value
 export function tableData(response) {
   if (!response) return null
   if (tableCache.has(response)) return tableCache.get(response)
   let result = null
   if (response.body.length <= 5_000_000 && response.headers.some(line => /^content-type:.*(?:\/|\+)json\b/i.test(line))) {
     try {
-      const data = JSON.parse(response.body)
-      if (Array.isArray(data) && data.length && data.every(item => item && typeof item === 'object' && !Array.isArray(item))) {
+      const data = parseExact(response.body)
+      if (Array.isArray(data) && data.length && data.every(isRecord)) {
         const columns = [...new Set(data.flatMap(Object.keys))].slice(0, 30)
-        result = {columns, rows: data.map(item => columns.map(key => item[key] ?? ''))}
-      } else if (data && typeof data === 'object' && !Array.isArray(data)) {
-        const arrays = Object.entries(data).filter(([, v]) => Array.isArray(v) && v.length && v.every(item => item && typeof item === 'object' && !Array.isArray(item)))
+        result = {columns, rows: data.map(item => columns.map(key => cell(item[key])))}
+      } else if (isRecord(data)) {
+        const arrays = Object.entries(data).filter(([, v]) => Array.isArray(v) && v.length && v.every(isRecord))
         const main = arrays.sort((a, b) => b[1].length - a[1].length)[0]
         if (main) { // the response wraps its list ({rows: [...], total}), so show the list as the table
           const columns = [...new Set(main[1].flatMap(Object.keys))].slice(0, 30)
-          result = {columns, rows: main[1].map(item => columns.map(key => item[key] ?? '')), source: main[0]}
-        } else result = {columns: ['Key', 'Value'], rows: Object.entries(data)}
+          result = {columns, rows: main[1].map(item => columns.map(key => cell(item[key]))), source: main[0]}
+        } else result = {columns: ['Key', 'Value'], rows: Object.entries(data).map(([key, value]) => [key, cell(value)])}
       }
     } catch { /* not JSON */ }
   }
@@ -89,7 +104,7 @@ function cellNode(value) {
     const count = Array.isArray(value) ? value.length + (value.length === 1 ? ' item' : ' items') : (n => n + (n === 1 ? ' key' : ' keys'))(Object.keys(value).length)
     summary.textContent = (Array.isArray(value) ? '[ ] ' : '{ } ') + count
     const pre = document.createElement('pre')
-    pre.textContent = JSON.stringify(value, null, 2)
+    pre.textContent = stringifyExact(value, 2)
     details.append(summary, pre)
     return details
   }
@@ -117,7 +132,7 @@ function drawJsonTable(target) {
     const c = state.sortCol, sign = state.dir === 'asc' ? 1 : -1
     order.sort((i, j) => {
       const r = compareCells(state.rows[i][c], state.rows[j][c])
-      return state.rows[i][c] === '' || state.rows[j][c] === '' ? r : sign * r || i - j
+      return sortKey(state.rows[i][c]).empty || sortKey(state.rows[j][c]).empty ? r : sign * r || i - j
     })
   }
   const visible = order.slice(0, state.shown).map(i => state.rows[i])

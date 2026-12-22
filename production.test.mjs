@@ -1,9 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createVault,sealVault,unlockVault,isVault} from './ui/vault.mjs'
-import {safeRequest,safeCurl,safeResponse,redactUrl,redactJson,REDACTED} from './ui/privacy.mjs'
+import {safeRequest,safeCurl,safeResponse,exportResponse,secretValues,redactUrl,redactJson,REDACTED} from './ui/privacy.mjs'
 import {blank,build,sync} from './ui/request.mjs'
 import {resolve,postman} from './ui/workspace.mjs'
+import {writeDrafts} from './ui/drafts.mjs'
 import {multipartBody} from './ui/multipart.mjs'
 import {k6Script,summarize,validate} from './ui/k6.mjs'
 
@@ -94,4 +95,52 @@ test('redaction preserves precise numbers and masks every duplicate sensitive JS
  assert.ok(result.includes('9007199254740993'))
  assert.ok(result.includes('{{token}}'))
  assert.doesNotThrow(()=>JSON.parse(result))
+})
+
+test('a Basic user name without a password is treated as the credential',()=>{
+ const request={...blank(),url:'https://api.example.test/v1',auth:'Basic',key:'sk_synthetic_123',secret:''}
+ const persisted=safeRequest(request,{}, {draft:true})
+ assert.equal(persisted.key,REDACTED)
+ assert.equal(persisted.url,request.url)
+ assert.throws(()=>build(persisted),/redacted/)
+ assert.ok(!safeCurl(request).includes('sk_synthetic_123'))
+ assert.ok(!safeCurl(request).includes(btoa('sk_synthetic_123:')))
+ assert.ok(!safeResponse({headers:[],body:'{"user":"sk_synthetic_123"}'},secretValues(request)).body.includes('sk_synthetic'))
+ assert.equal(safeRequest({...request,key:'api'}).url,request.url) // short names do not blank the URL
+ assert.equal(safeRequest({...request,key:'api'}).key,REDACTED)
+ assert.equal(safeRequest({...request,key:'{{user}}'}).key,'{{user}}')
+ assert.equal(safeRequest({...request,key:'alice',secret:'{{password}}'}).key,'alice')
+})
+
+test('drafts are redacted, never hold responses, and report a refused write',()=>{
+ let stored
+ const storage={setItem:(key,text)=>{stored={key,text}}}
+ const r={...blank(),url:'https://example.test',auth:'Bearer',secret:'synthetic-token-123'}
+ const tab={name:'Call synthetic-token-123',r,response:{body:'private body',base64:'cHJpdmF0ZQ=='}}
+ assert.equal(writeDrafts(storage,[tab],0,{}),true)
+ assert.equal(stored.key,'rsman.drafts.v2')
+ for(const text of ['synthetic-token-123','private body','cHJpdmF0ZQ==','response'])assert.ok(!stored.text.includes(text),text)
+ assert.equal(JSON.parse(stored.text).tabs[0].r.url,'https://example.test')
+ assert.equal(writeDrafts({setItem(){throw Error('QuotaExceededError')}},[tab],0,{}),false)
+})
+
+test('saving redacts JSON, needs confirmation for binary files and refuses other text',()=>{
+ const base64=Buffer.from([0x89,0x50,0xff]).toString('base64')
+ const reply=(type,body,raw)=>({headers:type?['Content-Type: '+type]:[],body,bytes:3,...(raw&&{base64:raw})})
+ const json=exportResponse(reply('application/json','{"token":"synthetic-token","ok":true}'))
+ assert.equal(json.raw,false)
+ assert.equal(json.extension,'.json')
+ assert.ok(!json.content.includes('synthetic-token'))
+ const image=exportResponse(reply('image/png','\ufffdP\ufffd',base64))
+ assert.deepEqual([image.raw,image.base64,image.size,image.extension],[true,base64,3,'.png'])
+ assert.equal(image.content,null) // the lossy text is not sent along with the original bytes
+ assert.equal(exportResponse(reply('application/x-custom','x',base64)).extension,'.bin')
+ assert.equal(exportResponse(reply('application/pdf','%PDF')).extension,'.pdf')
+ assert.equal(exportResponse(reply('application/pdf','%PDF')).content,'%PDF')
+ for(const type of ['text/plain; charset=latin1','text/html','application/json','application/problem+json','application/xml'])
+   assert.equal(exportResponse(reply(type,'token=\ufffd',base64)),null,type)
+ assert.equal(exportResponse(reply('text/plain','plain text')),null)
+ assert.ok(!('base64' in safeResponse(reply('image/png','x',base64)))) // copies and CLI reports never include raw bytes
+ const same=exportResponse(reply('application/json','{"token":"synthetic-token"}',base64))
+ assert.equal(same.base64,null) // JSON always takes the redacted path
 })

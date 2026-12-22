@@ -1,14 +1,15 @@
 import {createVault,sealVault,unlockVault,isVault,isEnvironmentMap} from './vault.mjs'
-import {safeRequest,safeResponse,safeCurl,secretValues,redactText,REDACTED} from './privacy.mjs'
+import {safeRequest,safeResponse,safeCurl,exportResponse,secretValues,REDACTED} from './privacy.mjs'
 import {captureNames,evaluate} from './checks.mjs'
 import {ChainVariables} from './chain.mjs'
 import {renderTests} from './test-editor.mjs'
 import {createEnvironmentEditor,variableToken} from './environment-editor.mjs'
 import {openMenu} from './menu.mjs'
 import {collectionOptions,containsItem,duplicateItem,flaggedItems,moveItem,replaceItem,sortItems,withFlag} from './collections.mjs'
-import {readResponse,responseView as drawResponse,formatDuration} from './response.mjs'
+import {formatJson,readReply,responseView as drawResponse,formatDuration} from './response.mjs'
 import {createCompare} from './compare.mjs'
 import {icon} from './icons.mjs'
+import {writeDrafts} from './drafts.mjs'
 import {createLoadTest} from './load-test.mjs'
 import {blank,parse,sync,query,build,curl,substitutedJsonText} from './request.mjs'
 import {resolve,previewPostman,applyVariable} from "./workspace.mjs"
@@ -139,9 +140,8 @@ function validateBody(){
 }
 function formatBody(){
  if(r.type!=='JSON')return
- let parsed
- try{parsed=JSON.parse(r.body)}catch(e){validateBody();toast('Cannot format JSON: '+e.message+(r.body.includes('{{')?' Variables must be inside strings (or substituted) to format.':''),'error');return}
- const formatted=JSON.stringify(parsed,null,2)
+ let formatted // reformat the source text: parse + stringify would round large numbers and drop repeated keys
+ try{formatted=formatJson(r.body)}catch(e){validateBody();toast('Cannot format JSON: '+e.message+(r.body.includes('{{')?' Variables must be inside strings (or substituted) to format.':''),'error');return}
  const ed=currentBodyEditor
  if(ed?.view&&ed.isConnected)ed.view.dispatch({changes:{from:0,to:ed.view.state.doc.length,insert:formatted}})
  else if(currentBodyField){currentBodyField.value=formatted;currentBodyField.dispatchEvent(new Event('input',{bubbles:true}))}
@@ -372,9 +372,14 @@ const chains=new ChainVariables()
 let scriptEnabled=false
 const scriptAccess={enabled:()=>scriptEnabled,set:value=>{scriptEnabled=value}}
 function effectiveEnvironment(scope=env.value){return chains.values(scope,envs[scope])}
+let draftsStored=true
 function saveDrafts(){ // unsaved scratch tabs survive a reload; tabs opened from a saved request are not kept
  if(!ready)return
- try{localStorage.setItem('rsman.drafts.v2',JSON.stringify({tabs:tabs.filter(t=>!t.source).map(t=>({name:redactText(t.name,secretValues(t.r,effectiveEnvironment())),r:safeRequest(t.r,effectiveEnvironment(),{draft:true})})),active:Math.max(0,tabs.filter(t=>!t.source).indexOf(current))}))}catch{}
+ const scratch=tabs.filter(t=>!t.source)
+ let stored=false
+ try{stored=writeDrafts(localStorage,scratch,Math.max(0,scratch.indexOf(current)),effectiveEnvironment())}catch{}
+ if(!stored&&draftsStored)toast('Unsaved tabs could not be stored and will be lost on reload. Save them to a collection.','error')
+ draftsStored=stored
 }
 function refreshFooter(){
  const footerEnv=$('#footerEnv'),footerState=$('#footerState')
@@ -1012,9 +1017,7 @@ handler('#send',async()=>{
  const t=current
  if(t.busy)return
  const copy=structuredClone(r),scope=env.value
- const environment=effectiveEnvironment(scope)
- const saveCaptures=chains.begin(scope,captureNames(copy))
- const request=build(resolve(copy,environment,scope))
+ const {request,save:saveCaptures}=chains.prepare(scope,envs[scope],captureNames(copy),values=>build(resolve(copy,values,scope)))
  if(request.bytes)request.bytes=Array.from(request.bytes)
  const runScripts=scriptEnabled
  clearResponseSearch()
@@ -1027,7 +1030,7 @@ handler('#send',async()=>{
  },100)
  try{
   const response=await invoke('send_request',{request,requestId:t.sendId})
-  t.response=readResponse(response,Math.round(performance.now()-start))
+  t.response=readReply(response,Math.round(performance.now()-start))
   t.responseError=null
   const scriptRunner=runScripts?async(source,data)=>(await import('./script-runtime.mjs')).runJavaScript(source,data):undefined
   const {results,values}=await evaluate(copy,t.response,{runScript:scriptRunner})
@@ -1145,19 +1148,19 @@ handler('#copyResponse',async()=>{
 })
 handler('#saveResponse',async()=>{
  if(!current?.response)return
- const isJson=current.response.headers.some(line=>/^content-type:.*(?:\/|\+)json\b/i.test(line))
  const slug=(displayTabName(current)||'response').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'response'
- const filename=slug+(isJson?'.json':'.txt')
- const body=safeResponse(current.response,secretValues(current.r,effectiveEnvironment()),effectiveEnvironment()).body
- if(body===REDACTED){toast('Non-JSON response omitted from safe export. Copy selected text manually if you have reviewed it.','info');return}
+ const saved=exportResponse(current.response,secretValues(current.r,effectiveEnvironment()),effectiveEnvironment())
+ if(!saved){toast('Non-JSON response omitted from safe export. Copy selected text manually if you have reviewed it.','info');return}
+ if(saved.raw&&!await ask('This saves the original bytes ('+saved.type+', '+saved.size.toLocaleString()+' bytes). Credentials inside a binary file cannot be redacted. Review it before sharing.',undefined,{title:'Save original binary file?',confirmLabel:'Save original'}))return
+ const filename=slug+saved.extension
  if(invoke){
    try{
-     const path=await invoke('save_response',{filename,content:body})
+     const path=await invoke('save_response',{filename,content:saved.content,base64:saved.base64,size:saved.size})
      if(path)toast('Saved response to '+path)
    }catch(e){toast('Could not save response: '+(e.message??String(e)),'error')}
    return
  }
- const blob=new Blob([body],{type:isJson?'application/json':'text/plain'})
+ const blob=new Blob([saved.base64?Uint8Array.from(atob(saved.base64),c=>c.charCodeAt(0)):saved.content])
  const link=document.createElement('a')
  link.href=URL.createObjectURL(blob)
  link.download=filename

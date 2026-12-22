@@ -24,6 +24,20 @@ export function validate({stages, p95, errorRate}, count = 1) {
   if (errorRate != null && !(Number.isFinite(errorRate) && errorRate >= 0 && errorRate <= 100)) throw Error('Error limit must be 0–100%')
 }
 
+// k6 takes one value per header name, so repeated headers are combined instead of keeping only the last
+function joinHeaders(headers) {
+  const joined = new Map()
+  for (const [name, value] of headers) {
+    const key = name.toLowerCase(), seen = joined.get(key)
+    if (seen) seen[1] += (key === 'cookie' ? '; ' : ', ') + value
+    else joined.set(key, [name, value])
+  }
+  return Object.fromEntries(joined.values())
+}
+
+// Two runs are comparable only when they sent the same requests through the same stages.
+export const runSignature = (requests, stages) => JSON.stringify([requests.map(q => [q.method, q.url]), stages.map(s => [s.seconds, s.target])])
+
 // requests: resolved [{method,url,headers,body}]. Each runs as its own k6 scenario, all at the same time.
 export function k6Script(requests, scenario) {
   if (!Array.isArray(requests)) requests = [requests]
@@ -41,14 +55,14 @@ export function k6Script(requests, scenario) {
   }
   const steps = stages.map(({seconds, target}) => ({duration: seconds + 's', target}))
   const scenarios = Object.fromEntries(ids.map(id => [id, {executor: 'ramping-vus', startVUs: 1, stages: steps, exec: id}]))
-  const list = requests.map(({method, url, headers, body}) => ({method, url, body, headers: Object.fromEntries(headers)}))
+  const list = requests.map(({method, url, headers, body}) => ({method, url, body, headers: joinHeaders(headers)}))
   return `import http from 'k6/http'
 import {check} from 'k6'
 export const options=${JSON.stringify({scenarios, thresholds})}
 const R=${JSON.stringify(list)}
 function run(i){
   const q=R[i],tags={req:'r'+(i+1)}
-  const r=http.request(q.method,q.url,q.body,{headers:q.headers,tags})
+  const r=http.request(q.method,q.url,q.body,{headers:q.headers,tags,redirects:0})
   check(r,{'status < 400':r=>r.status<400},tags)
 }
 ${ids.map((id, i) => `export function ${id}(){run(${i})}`).join('\n')}

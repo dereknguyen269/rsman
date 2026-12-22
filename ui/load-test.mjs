@@ -1,5 +1,5 @@
 import {redactUrl,secretValues,redactText} from './privacy.mjs'
-import {TEMPLATES, k6Script, summarize, compareRuns, ms, pct} from './k6.mjs'
+import {TEMPLATES, k6Script, summarize, compareRuns, runSignature, ms, pct} from './k6.mjs'
 import {icon} from './icons.mjs'
 import {resultPng} from './load-export.mjs'
 
@@ -196,9 +196,8 @@ export function createLoadTest({invoke, targets, build, envName}) {
 
   // runs saved before multi-request support carry name/method/url directly
   const runRequests = run => run.requests ?? [{name: run.name, method: run.method, url: run.url}]
-  const signature = reqs => JSON.stringify(reqs.map(q => [q.method, q.url]))
-  // most recent older run of the same requests, used for the "vs previous run" line
-  const previousOf = (reqs, before = Infinity) => loadRuns().find(r => r.at < before && signature(runRequests(r)) === signature(reqs))?.summary
+  // most recent older run of the same requests and stages, used for the "vs previous run" line
+  const previousOf = (reqs, stages, before = Infinity) => loadRuns().find(r => r.at < before && runSignature(runRequests(r), r.scenario.stages) === runSignature(reqs, stages))?.summary
   function drawHistory() {
     const runs = loadRuns(), box = $('#loadRuns'); box.replaceChildren()
     $('#loadHistory').hidden = !runs.length
@@ -209,7 +208,7 @@ export function createLoadTest({invoke, targets, build, envName}) {
       el('span', `${runRequests(run).length > 1 ? runRequests(run).length + ' requests' : runRequests(run)[0].name} · ${TEMPLATES[run.template]?.label ?? 'Custom'}`, 'grow', b)
       el('span', `p95 ${ms(run.summary.latency.p95)} · ${run.summary.rps.toFixed(0)}/s`, '', b)
       b.onclick = () => {
-        showResult(run.summary, {requests: runRequests(run), previous: previousOf(runRequests(run), run.at)})
+        showResult(run.summary, {requests: runRequests(run), previous: previousOf(runRequests(run), run.scenario.stages, run.at)})
         template = run.template; stages = structuredClone(run.scenario.stages)
         $('#loadP95').value = run.scenario.p95 ?? ''; $('#loadErr').value = run.scenario.errorRate ?? ''
         drawSetup(); status.textContent = 'Past run from ' + new Date(run.at).toLocaleString() + '. Settings restored; press Run to repeat.'
@@ -255,7 +254,7 @@ export function createLoadTest({invoke, targets, build, envName}) {
     try {
       const summary = summarize(await invoke('k6_run', {script, requestId: runId}), chosen.map(t => redactText(t.name,secretValues(t.request))))
       const meta = {requests: chosen.map(t => ({name: redactText(t.name,secretValues(t.request)), method: t.request.method, url: redactUrl(t.request.url,secretValues(t.request))}))}
-      const previous = previousOf(meta.requests)
+      const previous = previousOf(meta.requests, scenario.stages)
       saveRuns([{id: runId, at: Date.now(), ...meta, template, scenario, summary}, ...loadRuns()])
       showResult(summary, {...meta, previous}); text = 'Finished.'
     } catch (e) { text = String(e.message ?? e).includes('CANCELLED') ? 'Stopped.' : 'k6 failed: ' + (e.message ?? e) }

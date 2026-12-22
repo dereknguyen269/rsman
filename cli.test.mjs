@@ -153,7 +153,27 @@ test('CLI unlocks encrypted environment and sends multipart text to loopback',as
  const result=await invoke(process.execPath,args,{env:{...process.env,RSMAN_VAULT_PASSWORD:password}})
  assert.equal(JSON.parse(result.stdout).ok,true)
  assert.ok(!result.stdout.includes('synthetic-cli-token'))
+ assert.equal(received.headers['content-length'],String(Buffer.byteLength(received.body)))
  assert.match(received.headers['content-type'],/^multipart\/form-data; boundary=/)
  assert.match(received.body,/name="text"\r\n\r\nhello/)
  assert.equal(received.headers.authorization,'Bearer synthetic-cli-token')
+})
+
+test('CLI handles bodyless requests and compressed responses without a body',async t=>{
+ const seen=[]
+ const server=createServer((req,res)=>{
+   seen.push(req.headers)
+   res.setHeader('Content-Encoding','gzip')
+   if(req.url==='/304')res.statusCode=304
+   if(req.url==='/zero')res.setHeader('Content-Length','0')
+   res.end()
+ })
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
+ t.after(()=>server.close())
+ const send=async(method,path)=>JSON.parse((await invoke(process.execPath,['cli/rsman.mjs','--json','--curl','curl -X '+method+' http://127.0.0.1:'+server.address().port+path])).stdout)
+ assert.equal((await send('HEAD','/')).ok,true)
+ assert.equal((await send('GET','/304')).ok,true)
+ assert.equal((await send('POST','/zero')).ok,true)
+ assert.equal(seen[2]['content-length'],'0')
+ assert.equal(seen[2]['transfer-encoding'],undefined)
 })

@@ -384,7 +384,8 @@ button:not(.primary):not(.quiet):not(.icon-btn):not(.item-actions):not(.link-but
 .primary { font-weight:650; box-shadow:var(--shadow-sm); }
 .top-bar { box-shadow:var(--shadow-sm); }
 .url-bar { gap:10px; }
-#urlPreview { inset:0 12px; }
+#urlPreview { inset:0 43px 0 13px; } /* #url padding plus its 1px border; the right side leaves room for the { } button */
+#urlPreview > span { padding-right:42px; } /* lets the preview scroll as far as the input */
 .rail .current { box-shadow:inset 3px 0 0 var(--accent) !important; border-color:transparent; border-radius:var(--radius); }
 .open-tab.selected { box-shadow:inset 0 -2px 0 var(--accent); }
 @media (prefers-reduced-motion: reduce) { button, select, input, textarea { transition:none; } }

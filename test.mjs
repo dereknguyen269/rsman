@@ -317,3 +317,93 @@ test('resolve explains missing variables and applyVariable swaps literals for to
   assert.equal(applyVariable(num, 'n', '123456'), 0) // outside a string: leave the number alone
   assert.equal(num.body, '{"n":123456}')
 })
+
+test('a request that cannot be built keeps earlier captures',()=>{
+ const chains=new ChainVariables()
+ chains.begin('Dev',['token'])({token:'captured'})
+ assert.throws(()=>chains.prepare('Dev',{token:'env'},['token'],()=>{throw Error('Missing variable id')}),/Missing variable/)
+ assert.equal(chains.values('Dev',{token:'env'}).token,'captured')
+ const {request,save}=chains.prepare('Dev',{},['token'],values=>values.token)
+ assert.equal(request,'captured')
+ assert.equal(chains.values('Dev',{}).token,undefined) // superseded while in flight
+ save({token:'new'})
+ assert.equal(chains.values('Dev',{}).token,'new')
+})
+
+test('Basic auth allows an empty password but not missing credentials',()=>{
+ const r=parse('curl -u sk_test: https://example.org')
+ assert.deepEqual(build(r).headers,[['Authorization','Basic '+btoa('sk_test:')]])
+ assert.throws(()=>build({...r,key:''}),/Missing credential/)
+ assert.throws(()=>build({...r,auth:'Bearer'}),/Missing credential/)
+})
+test('cURL import accepts the --location flag that Postman exports',()=>{
+ for(const flag of ['-L','--location'])assert.equal(parse('curl '+flag+" 'https://example.org/a'").url,'https://example.org/a')
+})
+
+test('k6 scripts keep repeated headers, do not follow redirects, and runs compare by requests and stages', async () => {
+  const {k6Script, runSignature} = await import('./ui/k6.mjs')
+  const stages = [{seconds: 1, target: 1}], req = {method: 'GET', url: 'https://a.test', headers: [['X-A', '1'], ['x-a', '2'], ['Cookie', 'a=1'], ['Cookie', 'b=2']], body: null}
+  const script = k6Script(req, {stages})
+  assert.ok(script.includes('"headers":{"X-A":"1, 2","Cookie":"a=1; b=2"}'))
+  assert.match(script, /redirects:0/)
+  assert.equal(runSignature([req], stages), runSignature([{...req, name: 'x'}], [{...stages[0]}]))
+  assert.notEqual(runSignature([req], stages), runSignature([req], [{seconds: 1, target: 50}]))
+})
+
+test('table data keeps nulls and large IDs',async()=>{
+ const {tableData}=await import('./ui/response.mjs')
+ const {stringifyExact}=await import('./ui/exact-json.mjs')
+ const table=body=>tableData({headers:['content-type: application/json'],body})
+ const {rows}=table('[{"id":9007199254740993,"x":null},{"id":1,"y":{"n":9007199254740993}}]')
+ assert.deepEqual(rows[0],['9007199254740993',null,''])
+ assert.equal(rows[1][0],1)
+ assert.equal(stringifyExact(rows[1][2]),'{"n":9007199254740993}')
+ assert.deepEqual(table('{"id":9007199254740993,"x":null}').rows,[['id','9007199254740993'],['x',null]])
+ assert.equal(table('[9007199254740993]'),null)
+})
+test('exact JSON numbers work without JSON.rawJSON or JSON.parse source access',async()=>{
+ const text='{"id":-9007199254740993,"d":0.12345678901234567891,"big":1e999,"list":[12345678901234567890,1],"s":"9007199254740993 \\" 1e999","9007199254740993":1.5,"e":1e3}'
+ const expected='{"id":-9007199254740993,"d":0.12345678901234567891,"big":1e999,"list":[12345678901234567890,1],"s":"9007199254740993 \\" 1e999","9007199254740993":1.5,"e":1000}'
+ const parse=JSON.parse, raw=Object.getOwnPropertyDescriptor(JSON,'rawJSON'), isRaw=Object.getOwnPropertyDescriptor(JSON,'isRawJSON')
+ try{
+   delete JSON.rawJSON;delete JSON.isRawJSON
+   JSON.parse=(source,reviver)=>parse(source,reviver&&function(key,value){return reviver.call(this,key,value)}) // no context argument
+   const {parseExact,stringifyExact}=await import('./ui/exact-json.mjs?old-webview')
+   assert.equal(stringifyExact(parseExact(text)),expected)
+   assert.throws(()=>parseExact('{"id":0123456789012345678}'),SyntaxError)
+   assert.equal(parseExact('[1,2.5]')[1],2.5)
+ }finally{
+   JSON.parse=parse
+   if(raw)Object.defineProperty(JSON,'rawJSON',raw)
+   if(isRaw)Object.defineProperty(JSON,'isRawJSON',isRaw)
+ }
+})
+
+test('binary replies keep their exact bytes, size and file type',async()=>{
+ const {readReply,responseType}=await import('./ui/response.mjs')
+ const bytes=Buffer.from([0x89,0x50,0x4e,0x47,0xff])
+ const image=readReply({text:'HTTP/1.1 200 OK\ncontent-type: Image/PNG; x=1\n\n'+bytes.toString('utf8'),base64:bytes.toString('base64'),size:5},1)
+ assert.equal(image.bytes,5)
+ assert.deepEqual(Buffer.from(image.base64,'base64'),bytes)
+ assert.equal(responseType(image),'image/png')
+ const text=readReply({text:'HTTP/1.1 200 OK\ncontent-type: application/json\n\n{}',base64:null,size:2},1)
+ assert.equal(text.base64,undefined)
+ assert.equal(text.bytes,2)
+})
+
+test('variables inside JSON strings are escaped when sent and cannot add fields',()=>{
+ const send=(body,env,type='JSON')=>build(resolve({...blankRequest(),method:'POST',url:'https://a.test',type,body},env)).body
+ const value='x","admin":"1\n\t\\'
+ assert.deepEqual(JSON.parse(send('{"a":"{{ v }}"}',{v:value})),{a:value})
+ assert.equal(send('{"q":"say \\"{{v}}\\"","n":{{n}},"o":{{o}}}',{v:'hi',n:3,o:'{"k":[1]}'}),'{"q":"say \\"hi\\"","n":3,"o":{"k":[1]}}')
+ assert.equal(send('{{v}}',{v:'a"b'},'Raw'),'a"b') // Raw bodies stay literal
+ assert.throws(()=>send('{"a":"{{missing}}"}',{}),/Missing variable missing/)
+ assert.equal(substitutedJsonText('{"a":"{{v}}"}',{v:value}),send('{"a":"{{v}}"}',{v:value})) // validation matches what is sent
+})
+test('applying a variable to a JSON body round-trips escaped text',async()=>{
+ const {applyVariable}=await import('./ui/workspace.mjs')
+ const r={...blankRequest(),url:'https://a.test',type:'JSON',body:JSON.stringify({a:'say "hi"\nnow'})}
+ assert.equal(applyVariable(r,'v','say "hi"\nnow'),1)
+ assert.equal(r.body,'{"a":"{{v}}"}')
+ assert.deepEqual(JSON.parse(resolve(r,{v:'say "hi"\nnow'}).body),{a:'say "hi"\nnow'})
+})

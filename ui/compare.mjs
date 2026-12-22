@@ -68,6 +68,7 @@ export function createCompare({getTabs, getCurrent, nameOf, toast, redrawMain}) 
     const a = current?.response, b = source?.response
     const mainIsBody = (current?.responseTab ?? 'Body') === 'Body'
     const active = diffOn && on && view === 'Body' && mainIsBody && a && b && !current.busy && !source.busy
+    if (mainOut.classList.contains('diffing')) { mainOut.classList.remove('diffing'); redrawMain() } // drop the previous diff's lines
     mainOut.classList.toggle('diffing', !!active)
     output.classList.toggle('diffing', !!active)
     if (!active) { if (diffOn && on) diffInfo.textContent = 'Switch both panes to Body to see differences'; return }
@@ -127,7 +128,7 @@ export function createCompare({getTabs, getCurrent, nameOf, toast, redrawMain}) 
 
   toggle.onclick = () => set(!on)
   $('compareClose').onclick = () => { set(false); toggle.focus() }
-  picker.onchange = () => { source = choices()[Number(picker.value)]?.ref ?? null; draw() }
+  picker.onchange = () => { source = choices()[Number(picker.value)]?.ref ?? null; refresh() }
   viewButtons.onclick = event => {
     const b = event.target.closest('button')
     if (b) { view = b.dataset.view; refresh() }

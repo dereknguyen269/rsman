@@ -1,7 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use reqwest::{header::{HeaderMap, HeaderName, HeaderValue, ACCEPT, USER_AGENT}, Client, Method, Url};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -37,6 +38,44 @@ struct Request {
     headers: Vec<(String, String)>,
     body: Option<String>,
     bytes: Option<Vec<u8>>,
+}
+
+/// `text` is the status line, headers and body. `base64` holds the exact body when it is not UTF-8,
+/// because `text` then contains replacement characters. `size` is the body length in bytes.
+#[derive(Serialize)]
+struct Reply {
+    text: String,
+    base64: Option<String>,
+    size: usize,
+}
+
+fn reply(mut head: String, body: &[u8]) -> Reply {
+    let text = String::from_utf8_lossy(body);
+    let base64 = matches!(text, std::borrow::Cow::Owned(_)).then(|| BASE64.encode(body));
+    head.push_str(&text);
+    Reply { text: head, base64, size: body.len() }
+}
+
+fn decode_body(data: &str, size: Option<usize>) -> Result<Vec<u8>, String> {
+    // Check the encoded length first so an oversized value is never decoded.
+    if data.len() > LIMIT.div_ceil(3) * 4 { return Err("Response exceeds 16 MiB".into()); }
+    let bytes = BASE64.decode(data).map_err(message)?;
+    if bytes.len() > LIMIT { return Err("Response exceeds 16 MiB".into()); }
+    if size != Some(bytes.len()) { return Err("Response data does not match its original size".into()); }
+    Ok(bytes)
+}
+
+/// The bytes to save, limited by the size of the data actually written: the original bytes when there
+/// are any, otherwise the text. Lossy text can be three times larger than the binary body it came from.
+fn save_data(content: Option<String>, bytes: Option<Vec<u8>>, base64: Option<String>, size: Option<usize>) -> Result<Vec<u8>, String> {
+    let data = match (base64, bytes, content) {
+        (Some(encoded), _, _) => decode_body(&encoded, size)?,
+        (None, Some(bytes), _) => bytes,
+        (None, None, Some(text)) => text.into_bytes(),
+        (None, None, None) => return Err("There is no response data to save".into()),
+    };
+    if data.len() > LIMIT { return Err("Response exceeds 16 MiB".into()); }
+    Ok(data)
 }
 
 fn default_headers() -> HeaderMap {
@@ -176,7 +215,7 @@ async fn cancel_request(state: State<'_, App>, request_id: String) -> Result<(),
 }
 
 #[tauri::command]
-async fn send_request(state: State<'_, App>, request: Request, request_id: String) -> Result<String, String> {
+async fn send_request(state: State<'_, App>, request: Request, request_id: String) -> Result<Reply, String> {
     let notify = Arc::new(Notify::new());
     state.inflight.lock().map_err(message)?.insert(request_id.clone(), notify.clone());
     let client = state.client.clone();
@@ -215,8 +254,7 @@ async fn send_request(state: State<'_, App>, request: Request, request_id: Strin
             }
             bytes.extend_from_slice(&chunk);
         }
-        output.push_str(&String::from_utf8_lossy(&bytes));
-        Ok(output)
+        Ok(reply(output, &bytes))
     };
     let result = tokio::select! {
         biased;
@@ -331,19 +369,20 @@ fn response_filename(filename: &str) -> String {
     sanitized = sanitized.trim().trim_start_matches('.').trim_end_matches(['.', ' ']).to_string();
     if sanitized.is_empty() { sanitized = "response".into(); }
     let lower = sanitized.to_ascii_lowercase();
-    if !lower.ends_with(".json") && !lower.ends_with(".txt") && !lower.ends_with(".png") { sanitized.push_str(".txt"); }
+    const EXTENSIONS: [&str; 10] = [".json", ".txt", ".png", ".jpg", ".gif", ".webp", ".pdf", ".zip", ".gz", ".bin"];
+    if !EXTENSIONS.iter().any(|extension| lower.ends_with(extension)) { sanitized.push_str(".txt"); }
     sanitized
 }
 
 #[tauri::command]
-async fn save_response(app: tauri::AppHandle, filename: String, content: String, bytes: Option<Vec<u8>>) -> Result<String, String> {
-    if content.len() > LIMIT || bytes.as_ref().is_some_and(|b| b.len() > LIMIT) { return Err("Response exceeds 16 MiB".into()); }
+async fn save_response(app: tauri::AppHandle, filename: String, content: Option<String>, bytes: Option<Vec<u8>>, base64: Option<String>, size: Option<usize>) -> Result<String, String> {
+    let data = save_data(content, bytes, base64, size)?;
     let mut dialog = app.dialog().file().set_file_name(response_filename(&filename));
     if let Ok(downloads) = app.path().download_dir() { dialog = dialog.set_directory(downloads); }
     // Empty string means the user cancelled the dialog.
     let Some(path) = dialog.blocking_save_file() else { return Ok(String::new()) };
     let path = path.into_path().map_err(message)?;
-    fs::write(&path, bytes.as_deref().unwrap_or(content.as_bytes())).map_err(message)?;
+    fs::write(&path, data).map_err(message)?;
     Ok(path.to_string_lossy().into_owned())
 }
 
@@ -460,6 +499,40 @@ mod tests {
     }
 
     #[test]
+    fn reply_keeps_exact_bytes_only_when_the_body_is_not_utf8() {
+        let text = reply("HTTP/1.1 200 OK\n\n".into(), "Cấm".as_bytes());
+        assert_eq!(text.text, "HTTP/1.1 200 OK\n\nCấm");
+        assert!(text.base64.is_none());
+        let png = [0x89, b'P', b'N', b'G', 0xff, 0x00];
+        let binary = reply(String::new(), &png);
+        assert_eq!(binary.size, png.len());
+        let encoded = binary.base64.unwrap();
+        assert_eq!(decode_body(&encoded, Some(png.len())).unwrap(), png);
+        assert!(decode_body(&encoded, Some(png.len() + 1)).is_err());
+        assert!(decode_body(&encoded, None).is_err());
+        assert!(decode_body("not base64!", Some(1)).is_err());
+        assert!(decode_body(&BASE64.encode(vec![0; LIMIT + 1]), Some(LIMIT + 1)).is_err());
+        assert_eq!(decode_body(&BASE64.encode(vec![0; LIMIT]), Some(LIMIT)).unwrap().len(), LIMIT);
+    }
+
+    #[test]
+    fn save_limit_applies_to_the_data_that_is_written() {
+        // 6 MiB of 0xff becomes 18 MiB of replacement characters as text.
+        let original = vec![0xff; 6 * 1024 * 1024];
+        let Reply { text, base64, size } = reply(String::new(), &original);
+        assert!(text.len() > LIMIT);
+        assert_eq!(save_data(None, None, base64.clone(), Some(size)).unwrap(), original);
+        assert_eq!(save_data(Some(text.clone()), None, base64, Some(size)).unwrap(), original);
+        assert_eq!(save_data(Some(text.clone()), Some(original.clone()), None, None).unwrap(), original);
+
+        assert!(save_data(Some(text), None, None, None).is_err());
+        assert_eq!(save_data(Some("x".repeat(LIMIT)), None, None, None).unwrap().len(), LIMIT);
+        assert!(save_data(Some("x".repeat(LIMIT + 1)), None, None, None).is_err());
+        assert!(save_data(None, Some(vec![0; LIMIT + 1]), None, None).is_err());
+        assert!(save_data(None, None, None, None).is_err());
+    }
+
+    #[test]
     fn default_headers_identify_the_client() {
         let headers = default_headers();
         assert_eq!(headers.get(USER_AGENT).unwrap(), concat!("rsman/", env!("CARGO_PKG_VERSION")));
@@ -469,6 +542,8 @@ mod tests {
     #[test]
     fn response_filename_is_sanitized() {
         assert_eq!(response_filename("api-example-users.json"), "api-example-users.json");
+        assert_eq!(response_filename("report.pdf"), "report.pdf");
+        assert_eq!(response_filename("run.exe"), "run.exe.txt");
         assert_eq!(response_filename("../../etc/passwd"), "passwd.txt");
         assert_eq!(response_filename("a:b*c?.txt"), "a-b-c-.txt");
         assert_eq!(response_filename("..hidden"), "hidden.txt");
