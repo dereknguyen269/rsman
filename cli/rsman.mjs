@@ -72,6 +72,9 @@ async function send(request) {
       !request.headers.some(([name])=>/^(content-length|transfer-encoding)$/i.test(name))) {
     headers.push('Content-Length', String(Buffer.byteLength(body)))
   }
+  // Without this Node sends an empty chunked body, which some servers reject.
+  if (body == null && /^(POST|PUT|PATCH)$/i.test(request.method) &&
+      !request.headers.some(([name])=>/^(content-length|transfer-encoding)$/i.test(name))) headers.push('Content-Length','0')
   if (!request.headers.some(([name])=>/^(accept-encoding|range)$/i.test(name))) {
     headers.push('Accept-Encoding','gzip, br, deflate')
   }
@@ -83,18 +86,20 @@ async function send(request) {
     let res
     const outgoing = transport(url,{method:request.method,headers,signal},incoming=>{
       res = incoming
-      consume(incoming,began).then(resolve,reject)
+      consume(incoming,began,request.method).then(resolve,reject)
     })
     outgoing.on('error',error=>{res?.destroy();reject(error)})
     outgoing.end(body ?? undefined)
   })
 }
 
-async function consume(incoming,began) {
+async function consume(incoming,began,method) {
   let body = incoming
   const decode = {gzip:createGunzip,br:createBrotliDecompress,deflate:createInflate}
   const encoding = incoming.headers['content-encoding']?.toLowerCase()
-  const decoded = Object.hasOwn(decode,encoding)
+  // These responses have no body to decompress even when they name an encoding.
+  const empty = method.toUpperCase()==='HEAD' || [204,304].includes(incoming.statusCode) || incoming.headers['content-length']==='0'
+  const decoded = !empty && Object.hasOwn(decode,encoding)
   if (decoded) {
     body = decode[encoding]()
     incoming.on('error',error=>body.destroy(error))
