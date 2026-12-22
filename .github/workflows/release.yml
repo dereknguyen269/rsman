@@ -106,7 +106,7 @@ jobs:
 
   # One-time recovery: reuse the verified artifacts from the failed v.0.2.4 release.
   recover-v024:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before == 'a093b83855a335f540de82f977429acfaaadf521'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before == '3b2e43ddd5cd17a80fc72c507b255575e846289f'
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -139,12 +139,16 @@ jobs:
         run: |
           set -euo pipefail
           for extension in dmg exe deb tgz; do
-            shopt -s nullglob
-            files=(dist/*."$extension")
-            test "${#files[@]}" -eq 1
+            mapfile -d '' files < <(find dist -type f -name "*.$extension" -print0)
+            if (( ${#files[@]} != 1 )); then
+              echo "Expected one .$extension artifact, found ${#files[@]}" >&2
+              find dist -type f -print
+              exit 1
+            fi
           done
           existing=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets)
-          for file in dist/*; do
+          mapfile -d '' files < <(find dist -type f -print0)
+          for file in "${files[@]}"; do
             name=${file##*/}
             if jq -e --arg name "$name" '.assets | any(.name == $name)' <<<"$existing" >/dev/null; then
               echo "Keeping existing asset: $name"
