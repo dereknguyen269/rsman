@@ -8,7 +8,7 @@ const tetDates = Object.freeze({
 })
 
 export const celebrations = Object.freeze({
-  christmas: { label: 'Merry Christmas', symbol: '❄', particles: ['❄', '·', '❅', '·'] },
+  christmas: { label: 'Merry Christmas', symbol: '❄', particles: ['❄', '❅', '❄', '❆', '•'] },
   newyear: { label: 'Happy New Year', symbol: '✦', particles: ['✦', '·', '✧', '▪'] },
   tet: { label: 'Chúc mừng năm mới', symbol: '✿', particles: ['✿', '·', '❀', '✦'] },
   valentine: { label: 'Happy Valentine’s Day', symbol: '♥', particles: ['♥', '·', '♡', '·'] },
@@ -61,8 +61,8 @@ export function millisecondsUntilRefresh(date) {
   return Math.max(50, Math.min(3600000, next.getTime() - date.getTime()))
 }
 
-const PREVIEW_DURATION = 8000
-const ANIMATION_DURATION = 3400
+const PREVIEW_DURATION = 12000
+const ANIMATION_DURATION = 8500
 
 // All decoration lives inside the title bar: no canvas, network, animation loop,
 // changes to request state, or event interception.
@@ -95,14 +95,15 @@ export function createHolidayEffects({
     label.textContent = holiday.label
     badge.title = holiday.label
     if (!animate || motion.matches || doc.hidden) return
-    // Deterministic, subtle particles; bounded to ten elements and a single pass.
-    for (let i=0; i<10; i++) {
+    // Stagger a single, bounded pass across the title bar, with extra snow at Christmas.
+    const count = id === 'christmas' ? 28 : 18
+    for (let i=0; i<count; i++) {
       const particle = doc.createElement('span')
       particle.className = 'holiday-particle'
       particle.textContent = holiday.particles[i % holiday.particles.length]
-      particle.style.setProperty('--x', `${7 + i*9}%`)
-      particle.style.setProperty('--delay', `${i*75}ms`)
-      particle.style.setProperty('--drift', `${(i%2 ? -1 : 1)*(8+i*2)}px`)
+      particle.style.setProperty('--x', `${2 + 96*i/count}%`)
+      particle.style.setProperty('--delay', `${(i*11 % count)*80}ms`)
+      particle.style.setProperty('--drift', `${(i%2 ? -1 : 1)*(10+i%7*3)}px`)
       layer.append(particle)
     }
     animationTimer = win.setTimeout(stopParticles, ANIMATION_DURATION)

@@ -656,24 +656,29 @@ th[aria-sort="ascending"] .sort-arrow, th[aria-sort="descending"] .sort-arrow { 
 :root[data-theme="light"] .top-bar[data-holiday="halloween"] { --holiday-accent:#964400; --holiday-secondary:#7443a4; }
 .holiday-layer { position:absolute; inset:0; z-index:-1; overflow:hidden; pointer-events:none; }
 .mac-overlay .holiday-layer { left:84px; }
-.holiday-symbol { display:none; }
+.christmas-tree,.christmas-lights,.holiday-symbol { display:none; }
+.top-bar[data-holiday="christmas"] .christmas-tree { display:block; flex:none; width:30px; height:36px; pointer-events:none; }
+.top-bar[data-holiday="christmas"] .christmas-lights { display:block; position:absolute; top:0; left:0; width:100%; height:9px; pointer-events:none; z-index:1; }
+.mac-overlay .top-bar[data-holiday="christmas"] .christmas-lights { left:84px; width:calc(100% - 84px); }
 .top-bar[data-holiday] .holiday-symbol { display:block; position:absolute; top:-8px; left:19px; color:var(--holiday-accent); font-size:15px; line-height:1; text-shadow:0 0 2px var(--chrome); pointer-events:none; }
+.top-bar[data-holiday="christmas"] .holiday-symbol { display:none; }
 .holiday-badge { flex:0 1 auto; color:var(--holiday-accent); font-size:11px; font-weight:650; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.holiday-particle { position:absolute; top:-14px; left:var(--x); color:var(--holiday-accent); font-size:12px; line-height:1; opacity:0; animation:holiday-fall 2.5s var(--delay) ease-out both; }
-.holiday-particle:nth-child(even) { color:var(--holiday-secondary); font-size:10px; }
+.holiday-particle { position:absolute; top:-22px; left:var(--x); color:var(--holiday-accent); font-size:18px; line-height:1; opacity:0; text-shadow:0 0 3px var(--holiday-accent); animation:holiday-fall 6s var(--delay) linear both; }
+.holiday-particle:nth-child(even) { color:var(--holiday-secondary); font-size:14px; }
+.holiday-particle:nth-child(3n) { font-size:21px; }
 .top-bar[data-holiday="newyear"] .holiday-particle,
 .top-bar[data-holiday="vietnamApril"] .holiday-particle,
 .top-bar[data-holiday="vietnamSeptember"] .holiday-particle { animation-name:holiday-sparkle; }
 @keyframes holiday-fall {
   0% { transform:translate(0,0); opacity:0; }
-  20% { opacity:.48; }
-  85% { opacity:.24; }
-  100% { transform:translate(var(--drift),64px) rotate(70deg); opacity:0; }
+  20% { opacity:.95; }
+  85% { opacity:.8; }
+  100% { transform:translate(var(--drift),80px) rotate(70deg); opacity:0; }
 }
 @keyframes holiday-sparkle {
   0% { transform:translate(0,45px) scale(.5); opacity:0; }
-  30% { opacity:.55; }
-  75% { opacity:.28; }
+  30% { opacity:.95; }
+  75% { opacity:.78; }
   100% { transform:translate(var(--drift),5px) scale(1.15); opacity:0; }
 }
 .holiday-preview-row { gap:8px; }
