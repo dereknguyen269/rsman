@@ -57,6 +57,12 @@ Finder launches use the rsman application data directory. To open an existing pr
 
 Import Postman accepts collection v2.1 JSON, nested folders, inherited supported auth, raw, URL-encoded and multipart bodies, headers and query rows. Imported multipart file fields require selecting files locally. Collection variables become a local environment. Check warnings for skipped features. Scripts, advanced authorization, dynamic variables and multi-level variable resolution are outside this build.
 
+### Holiday effects
+
+Selected celebrations add a small festive accent and a brief title-bar animation, using your device’s local date. Christmas (Dec 23–26), New Year (Dec 31–Jan 1), Vietnamese Tết (Eve through Day 3, calendar dates through 2031), Valentine’s Day, April 30–May 1, Vietnam National Day (Sep 2), and Halloween. These are decorative windows, not official holiday leave schedules.
+
+Open **Settings → Holiday effects** to turn them off or preview any celebration. Reduced motion disables animation automatically. The effects run locally, never cover the request/response panes, and stop after a few seconds.
+
 ## Upgrading
 
 **Variables in JSON bodies are now escaped (change after v0.2.3).** Earlier versions inserted values as they were, so a value used inside a JSON string had to be escaped by hand. rsman, the CLI and load tests now escape it for you. If you escaped values yourself, remove the extra backslashes or they will be sent literally.

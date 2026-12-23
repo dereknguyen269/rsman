@@ -1,3 +1,4 @@
+import {celebrations, createHolidayEffects} from './holidays.mjs'
 import {createVault,sealVault,unlockVault,isVault,isEnvironmentMap} from './vault.mjs'
 import {safeRequest,safeResponse,safeCurl,exportResponse,secretValues,REDACTED} from './privacy.mjs'
 import {captureNames,evaluate} from './checks.mjs'
@@ -1360,7 +1361,19 @@ paneResize.onkeydown=event=>{
 }
 
 const settings=$('#settingsDialog')
-function openSettings(){$('#settingsTheme').value=themeMode;settings.showModal()}
+const holidayEffects=createHolidayEffects({
+ header:$('.top-bar'),layer:$('#holidayLayer'),badge:$('#holidayBadge'),
+ symbol:$('#holidaySymbol'),label:$('#holidayLabel'),storage:(()=>{try{return localStorage}catch{return null}})(),window,document
+})
+const holidayEnabled=$('#holidayEnabled'),holidayPreview=$('#holidayPreview'),holidayPreviewButton=$('#holidayPreviewButton')
+for(const [id,holiday] of Object.entries(celebrations))holidayPreview.add(new Option(holiday.label,id))
+function updateHolidaySettings(){
+ holidayEnabled.checked=holidayEffects.enabled
+ holidayPreview.disabled=holidayPreviewButton.disabled=!holidayEffects.enabled
+}
+holidayEnabled.onchange=()=>{holidayEffects.setEnabled(holidayEnabled.checked);updateHolidaySettings()}
+holidayPreviewButton.onclick=()=>{if(holidayEffects.showPreview(holidayPreview.value))settings.close()}
+function openSettings(){$('#settingsTheme').value=themeMode;updateHolidaySettings();settings.showModal()}
 $('#settingsTheme').onchange=ev=>applyTheme(ev.target.value)
 $('#clearDrafts').onclick=()=>{try{localStorage.removeItem('rsman.drafts.v2');localStorage.removeItem('rsman.drafts')}catch{};toast('Saved drafts cleared. Open tabs stay until you close them.','info')}
 $('#installCli').onclick=async()=>{try{const f=await window.__TAURI__.core.invoke('install_cli');$('#cliHint').textContent='Installed '+f+'. Make sure its folder is on your PATH.'}catch(e){toast('Install failed: '+(e.message??e),'error')}}
