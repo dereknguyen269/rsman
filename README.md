@@ -59,9 +59,9 @@ Import Postman accepts collection v2.1 JSON, nested folders, inherited supported
 
 ### Holiday effects
 
-Selected celebrations add a small festive accent and a brief title-bar animation, using your device’s local date. Christmas (Dec 23–26), New Year (Dec 31–Jan 1), Vietnamese Tết (Eve through Day 3, calendar dates through 2031), Valentine’s Day, April 30–May 1, Vietnam National Day (Sep 2), and Halloween. These are decorative windows, not official holiday leave schedules.
+Selected celebrations add a small festive accent and a brief title-bar animation, using your device’s local date. Christmas (Dec 20–26), New Year (Dec 30–Jan 2), Vietnamese Tết (two days before Lunar New Year through four days after, calendar dates through 2031), Valentine’s Day, April 29–May 2, Vietnam National Day (Sep 1–3), and Halloween (Oct 30–31). These are decorative windows, not official holiday leave schedules.
 
-Open **Settings → Holiday effects** to turn them off or preview any celebration. Reduced motion disables animation automatically. The effects run locally, never cover the request/response panes, and stop after a few seconds.
+Open **Settings → Holiday effects** to turn them off or preview any celebration. Reduced motion disables animation automatically. The effects run locally, never cover the request/response panes, and stop after a few seconds. The festive accent stays throughout the entire window; a brief animation plays on launch or when the app crosses into a new holiday date.
 
 ## Upgrading
 

@@ -19,20 +19,33 @@ export const celebrations = Object.freeze({
 
 const dayNumber = (year, month, day) => Date.UTC(year, month - 1, day) / 86400000
 
+// Inclusive recurring festive windows; a start/end can span multiple months
+// or cross Dec 31. These are decoration windows, not statutory leave dates.
+const recurringWindows = Object.freeze([
+  ['christmas', 12, 20, 12, 26], // a full week
+  ['newyear', 12, 30, 1, 2],
+  ['valentine', 2, 14, 2, 14],
+  ['vietnamApril', 4, 29, 5, 2],
+  ['vietnamSeptember', 9, 1, 9, 3],
+  ['halloween', 10, 30, 10, 31],
+])
+
+function inRecurringWindow(month, day, startMonth, startDay, endMonth, endDay) {
+  const current = month*100+day, start = startMonth*100+startDay, end = endMonth*100+endDay
+  return start <= end ? current >= start && current <= end : current >= start || current <= end
+}
+
 export function holidayForDate(date = new Date()) {
   if (!Number.isFinite(date.getTime())) return null
   const year = date.getFullYear(), month = date.getMonth()+1, day = date.getDate()
   const tet = tetDates[year]
   if (tet) {
     const difference = dayNumber(year, month, day) - dayNumber(year, ...tet)
-    if (difference >= -1 && difference <= 2) return 'tet'
+    if (difference >= -2 && difference <= 4) return 'tet' // a full week
   }
-  if (month === 12 && day >= 23 && day <= 26) return 'christmas'
-  if ((month === 12 && day === 31) || (month === 1 && day === 1)) return 'newyear'
-  if (month === 2 && day === 14) return 'valentine'
-  if ((month === 4 && day === 30) || (month === 5 && day === 1)) return 'vietnamApril'
-  if (month === 9 && day === 2) return 'vietnamSeptember'
-  if (month === 10 && day === 31) return 'halloween'
+  for (const [id, ...range] of recurringWindows) {
+    if (inRecurringWindow(month, day, ...range)) return id
+  }
   return null
 }
 
@@ -58,7 +71,7 @@ export function createHolidayEffects({
   now = () => new Date(),
 }) {
   let enabled = readHolidayPreference(storage)
-  let active = null, preview = null, refreshTimer, previewTimer, animationTimer
+  let active = null, preview = null, lastDate = null, refreshTimer, previewTimer, animationTimer
   const motion = win.matchMedia('(prefers-reduced-motion: reduce)')
   const stopParticles = () => {
     win.clearTimeout(animationTimer)
@@ -98,7 +111,11 @@ export function createHolidayEffects({
     win.clearTimeout(refreshTimer)
     const date = now()
     const next = enabled ? (preview ?? holidayForDate(date)) : null
-    if (next !== active) render(next)
+    const dateKey = `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`
+    // Preserve the static decoration throughout the holiday. If the app stays
+    // open overnight, replay the brief animation once on the new civil day.
+    if (next !== active || (next && preview === null && dateKey !== lastDate)) render(next)
+    lastDate = dateKey
     refreshTimer = win.setTimeout(refresh, millisecondsUntilRefresh(date))
   }
   function cancelPreview() {
