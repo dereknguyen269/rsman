@@ -10,7 +10,7 @@
     "rsman": "node cli/rsman.mjs",
     "install:cli": "npm run build:script && npm install -g .",
     "pretest": "npm run build:script",
-    "test": "node --test test.mjs cli.test.mjs scripting.test.mjs production.test.mjs holidays.test.mjs",
+    "test": "node --test test.mjs cli.test.mjs scripting.test.mjs production.test.mjs holidays.test.mjs collections-ui.test.mjs",
     "prepack": "npm run build:script",
     "bench": "node scripts/benchmark.mjs"
   },

@@ -6,7 +6,8 @@ import {ChainVariables} from './chain.mjs'
 import {renderTests} from './test-editor.mjs'
 import {createEnvironmentEditor,variableToken} from './environment-editor.mjs'
 import {openMenu} from './menu.mjs'
-import {collectionOptions,containsItem,duplicateItem,flaggedItems,moveItem,replaceItem,sortItems,withFlag} from './collections.mjs'
+import {collectionOptions,containsItem,duplicateItem,moveItem,replaceItem,withFlag} from './collections.mjs'
+import {indexCollections,projectCollections,revealAncestors,readExpanded,saveExpanded,COLLECTION_PAGE} from './collection-tree.mjs'
 import {formatJson,readReply,responseView as drawResponse,formatDuration} from './response.mjs'
 import {createCompare} from './compare.mjs'
 import {icon} from './icons.mjs'
@@ -512,8 +513,10 @@ function requestRow(parent,item,action){
  const method=element(b,'span',item.request.method)
  method.className='method'
  method.dataset.method=item.request.method
- element(b,'span',item.name).className='request-name'
- flagIcons(b,item)
+ const name=element(b,'span')
+ name.className='request-name-group'
+ element(name,'span',item.name).className='request-name'
+ flagIcons(name,item)
  b.title=item.title||item.name
  if(item.pinned||item.favorite)b.setAttribute('aria-label',item.name+(item.pinned?', pinned':'')+(item.favorite?', favorite':''))
  if(current?.source===item)b.setAttribute('aria-current','true')
@@ -524,45 +527,89 @@ function openSaved(item){
  if(existing && current!==existing){current.view=tab;activate(existing)}
  else if(!existing)openTab(item.name,item.request,item)
 }
-function drawTree(){
- const el=$('#tree')
- const expanded=new Map([...el.querySelectorAll('details')].map(d=>[d.dataset.path,d.open]))
- el.replaceChildren()
- if(!folders.length)element(el,'p','No saved requests yet. Send a request, then use Save as… to keep it here.').className='empty'
-
- function reveal(item,path){
-   for(const d of el.querySelectorAll('details')){
-     const p=JSON.parse(d.dataset.path)
-     if(p.length<=path.length&&p.every((name,i)=>name===path[i]))d.open=true
-   }
-   const wanted=JSON.stringify(path)
-   ;[...el.querySelectorAll('details')].find(d=>d.dataset.path===wanted)?.scrollIntoView({block:'nearest'})
+const collectionSearch=$('#collectionSearch'),collectionScroll=$('#collectionScroll')
+const collectionStorage=(()=>{try{return localStorage}catch{return null}})()
+const expandedCollections=readExpanded(collectionStorage),searchClosed=new Set()
+let collectionIndex,indexedFolders,lastCollectionQuery,searchTimer,visibleStart=0,visibleLimit=COLLECTION_PAGE
+const formatCollectionCount=n=>n.toLocaleString('en-US')
+const quickState={pinned:{limit:20},favorite:{limit:20}}
+let collectionFocus
+function rememberExpansion(){saveExpanded(collectionStorage,expandedCollections)}
+function focusedControl(){
+ const active=document.activeElement
+ return active?.dataset?.libraryControl||null
+}
+function restoreLibraryFocus(key){
+ if(!key)return
+ const control=[...collectionScroll.querySelectorAll('[data-library-control]')].find(el=>el.dataset.libraryControl===key)
+ control?.focus({preventScroll:true})
+}
+function setCurrentLibraryRow(){
+ const node=current?.source&&collectionIndex?.byItem.get(current.source)
+ $('#revealRequest').disabled=!node
+ for(const row of collectionScroll.querySelectorAll('[data-request-key]')){
+   if(row.dataset.requestKey===node?.key)row.setAttribute('aria-current','true')
+   else row.removeAttribute('aria-current')
  }
- function quickSection(sectionId,listId,flag){
-   const flagged=flaggedItems(folders,flag)
-   $(sectionId).hidden=!flagged.length
-   const list=$(listId)
-   list.replaceChildren()
-   for(const {item,path,label} of flagged){
-     const row=element(list,'div')
-     row.className='saved-request'
-     if(item.items){
-       const b=button(row,'',()=>reveal(item,path))
-       b.className='request-row'
-       element(b,'span',item.name).className='request-name wide'
-       b.title=label
-     }else{
-       requestRow(row,item,()=>openSaved(item)).title=label
-     }
-     actions(row,item)
-   }
- }
- quickSection('#pinnedSection','#pinnedItems','pinned')
- quickSection('#favoritesSection','#favoritesItems','favorite')
-
- function actions(parent,item){
+}
+function requestControl(parent,node,prefix='tree'){
+ const b=requestRow(parent,node.item,()=>openSaved(node.item))
+ b.title=node.label
+ b.setAttribute('aria-label',node.item.request.method+' '+node.label+(node.item.pinned?', pinned':'')+(node.item.favorite?', favorite':''))
+ b.dataset.requestKey=node.key
+ b.dataset.libraryControl=prefix+'-'+node.key
+ return b
+}
+function revealNode(node){
+ if(!node)return
+ setSidebar(true);showLibrary(false)
+ clearTimeout(searchTimer)
+ collectionSearch.value=''
+ lastCollectionQuery=''
+ searchClosed.clear()
+ revealAncestors(node,expandedCollections)
+ if(node.folder)expandedCollections.add(node.key)
+ rememberExpansion()
+ const index=projectCollections(collectionIndex,'',expandedCollections).rows.findIndex(row=>row.node===node)
+ // Jump to a bounded page rather than creating thousands of preceding DOM rows.
+ visibleStart=Math.max(0,Math.floor(index/COLLECTION_PAGE)*COLLECTION_PAGE)
+ visibleLimit=visibleStart+COLLECTION_PAGE
+ collectionFocus='tree-'+node.key
+ drawTree(true)
+ const target=[...$('#tree').querySelectorAll('[data-library-control]')].find(el=>el.dataset.libraryControl===collectionFocus)
+ if(target){target.scrollIntoView({block:'nearest'});target.focus({preventScroll:true})}
+ collectionFocus=null
+}
+function revealCurrent(){revealNode(current?.source&&collectionIndex?.byItem.get(current.source))}
+function focusCollectionSearch(){
+ setSidebar(true);showLibrary(false)
+ collectionSearch.focus();collectionSearch.select()
+}
+function folderControl(parent,node,open,count,action,prefix='tree'){
+ const b=button(parent,'',action)
+ b.className='collection-folder'
+ b.dataset.libraryControl=prefix+'-'+node.key
+ b.title=node.label+' ('+node.requestCount+' requests)'
+ b.setAttribute('aria-label',node.label+', '+node.requestCount+' requests')
+ b.setAttribute('aria-expanded',String(open))
+ const caret=element(b,'span')
+ caret.className='collection-caret'
+ caret.innerHTML=icon('chevronRight',12)
+ const folderIcon=element(b,'span')
+ folderIcon.className='collection-folder-icon'
+ folderIcon.innerHTML=icon('folder',15)
+ const group=element(b,'span')
+ group.className='request-name-group'
+ element(group,'span',node.item.name).className='request-name'
+ flagIcons(group,node.item)
+ element(b,'span',formatCollectionCount(count)).className='collection-badge'
+ return b
+}
+function actions(parent,item){
    const manage=element(parent,'button','⋯')
    manage.className='item-actions'
+   const control=parent.querySelector('[data-library-control]')
+   if(control)manage.dataset.libraryControl=control.dataset.libraryControl+'-actions'
    manage.setAttribute('aria-label','Actions for '+item.name)
    manage.setAttribute('aria-haspopup','menu')
    manage.setAttribute('aria-expanded','false')
@@ -591,27 +638,164 @@ function drawTree(){
      }
    }
  }
- function draw(list,parent,path=[]){
-  for(const item of sortItems(list)){
-   if(item.items){
-    const d=element(parent,'details')
-    d.dataset.path=JSON.stringify([...path,item.name])
-    d.open=expanded.get(d.dataset.path)??true
-    const summary=element(d,'summary')
-    element(summary,'span',item.name)
-    flagIcons(summary,item)
-    actions(summary,item)
-    draw(item.items,d,[...path,item.name])
-   }else{
-    const row=element(parent,'div')
-    row.className='saved-request'
-    requestRow(row,item,()=>openSaved(item))
-    actions(row,item)
-   }
-  }
+function drawQuick(flag){
+ if(!collectionIndex)return
+ const isPinned=flag==='pinned'
+ const section=$(isPinned?'#pinnedSection':'#favoritesSection')
+ const list=$(isPinned?'#pinnedItems':'#favoritesItems')
+ const count=$(isPinned?'#pinnedCount':'#favoritesCount')
+ const nodes=isPinned?collectionIndex.pinned:collectionIndex.favorites
+ const state=quickState[flag]
+ section.hidden=!!collectionSearch.value.trim()||!nodes.length
+ count.textContent=formatCollectionCount(nodes.length)
+ if(nodes.length&&!section.dataset.initialized){
+   section.dataset.initialized='true'
+   section.open=nodes.length<=6
  }
- draw(folders,el)
+ list.replaceChildren()
+ if(section.hidden||!section.open)return
+ for(const node of nodes.slice(0,state.limit)){
+   const row=element(list,'div')
+   row.className='saved-request quick-row'
+   if(node.folder){
+     const b=button(row,'',()=>revealNode(node))
+     b.className='collection-folder quick-folder'
+     b.dataset.libraryControl=flag+'-'+node.key
+     b.title=node.label
+     b.setAttribute('aria-label','Reveal '+node.label)
+     const folderIcon=element(b,'span')
+     folderIcon.className='collection-folder-icon'
+     folderIcon.innerHTML=icon('folder',15)
+     element(b,'span',node.item.name).className='request-name'
+     element(b,'span',formatCollectionCount(node.requestCount)).className='collection-badge'
+   }else requestControl(row,node,flag)
+   actions(row,node.item)
+ }
+ if(nodes.length>state.limit){
+   const more=button(list,'Show '+Math.min(20,nodes.length-state.limit)+' more',()=>{
+     const previous=state.limit
+     state.limit+=20
+     drawQuick(flag)
+     const next=list.querySelectorAll('.quick-row')[previous]?.querySelector('button')
+     next?.focus({preventScroll:true});next?.scrollIntoView({block:'nearest'})
+   })
+   more.className='collection-more'
+ }
 }
+$('#pinnedSection').addEventListener('toggle',()=>drawQuick('pinned'))
+$('#favoritesSection').addEventListener('toggle',()=>drawQuick('favorite'))
+function drawTree(force=false){
+ const query=collectionSearch.value.trim()
+ const changed=indexedFolders!==folders
+ if(changed){
+   collectionIndex=indexCollections(folders)
+   indexedFolders=folders
+   if(ready||folders.length){
+     const keys=new Set(collectionIndex.folders.map(n=>n.key))
+     for(const key of expandedCollections)if(!keys.has(key))expandedCollections.delete(key)
+     rememberExpansion()
+   }
+ }
+ if(!force&&!changed&&query===lastCollectionQuery){setCurrentLibraryRow();return}
+ const queryChanged=query!==lastCollectionQuery
+ const beforeScroll=collectionScroll.scrollTop
+ const focused=collectionFocus||focusedControl()
+ if(query!==lastCollectionQuery){
+   searchClosed.clear()
+   visibleStart=0;visibleLimit=COLLECTION_PAGE
+   lastCollectionQuery=query
+ }
+ const project=projectCollections(collectionIndex,query,expandedCollections,searchClosed)
+ const {rows,searching,requests,folders:folderCount}=project
+ $('#collectionCount').textContent=searching
+   ? formatCollectionCount(requests)+' '+(requests===1?'request':'requests')+' · '+formatCollectionCount(folderCount)+' '+(folderCount===1?'collection':'collections')+' matched'
+   : formatCollectionCount(collectionIndex.folders.length)+' '+(collectionIndex.folders.length===1?'collection':'collections')+' · '+formatCollectionCount(collectionIndex.requests)+' '+(collectionIndex.requests===1?'request':'requests')
+ $('#clearCollectionSearch').hidden=!collectionSearch.value
+ $('#collapseCollections').disabled=!collectionIndex.folders.length
+ $('#expandCollections').disabled=!collectionIndex.folders.length
+ drawQuick('pinned');drawQuick('favorite')
+ const el=$('#tree')
+ el.replaceChildren()
+ if(!rows.length){
+   element(el,'p',searching?'No collections or requests match your search.':'No saved requests yet. Send a request, then use Save as… to keep it here.').className='empty'
+ }else{
+   if(visibleStart>=rows.length){visibleStart=Math.floor((rows.length-1)/COLLECTION_PAGE)*COLLECTION_PAGE;visibleLimit=visibleStart+COLLECTION_PAGE}
+   if(visibleStart>0){
+     const more=button(el,'Show '+Math.min(COLLECTION_PAGE,visibleStart)+' earlier · '+visibleStart+' above',()=>{
+       visibleStart=Math.max(0,visibleStart-COLLECTION_PAGE)
+       drawTree(true)
+       el.querySelector('.collection-node button')?.focus()
+     })
+     more.className='collection-more'
+   }
+   for(const {node,open,count} of rows.slice(visibleStart,visibleLimit)){
+     const row=element(el,'div')
+     row.className=node.folder?'saved-request collection-node folder-node':'saved-request collection-node request-node'
+     row.style.setProperty('--depth',String(Math.min(node.depth,5)))
+     if(node.folder){
+       folderControl(row,node,open,count,()=>{
+         if(searching){
+           if(open)searchClosed.add(node.key);else searchClosed.delete(node.key)
+         }else{
+           if(open)expandedCollections.delete(node.key);else expandedCollections.add(node.key)
+           rememberExpansion()
+         }
+         collectionFocus='tree-'+node.key
+         drawTree(true)
+         collectionFocus=null
+       })
+     }else requestControl(row,node)
+     actions(row,node.item)
+   }
+   if(rows.length>visibleLimit){
+     const more=button(el,'Show '+Math.min(COLLECTION_PAGE,rows.length-visibleLimit)+' more · '+(rows.length-visibleLimit)+' remaining',()=>{
+       const previous=visibleLimit-visibleStart
+       visibleLimit+=COLLECTION_PAGE
+       drawTree(true)
+       const next=el.querySelectorAll('.collection-node')[previous]?.querySelector('button')
+       next?.focus({preventScroll:true});next?.scrollIntoView({block:'nearest'})
+     })
+     more.className='collection-more'
+   }
+ }
+ setCurrentLibraryRow()
+ collectionScroll.scrollTop=queryChanged?0:beforeScroll
+ restoreLibraryFocus(focused)
+}
+function changeCollectionSearch(){
+ searchClosed.clear();visibleStart=0;visibleLimit=COLLECTION_PAGE
+ collectionScroll.scrollTop=0
+ drawTree(true)
+}
+collectionSearch.addEventListener('input',()=>{
+ $('#clearCollectionSearch').hidden=!collectionSearch.value
+ clearTimeout(searchTimer)
+ searchTimer=setTimeout(changeCollectionSearch,80)
+})
+collectionSearch.addEventListener('keydown',event=>{
+ if(event.key==='Escape'&&collectionSearch.value){
+   event.preventDefault();collectionSearch.value='';clearTimeout(searchTimer);changeCollectionSearch()
+ }else if(event.key==='Enter'){
+   event.preventDefault();clearTimeout(searchTimer);changeCollectionSearch()
+   const first=$('#tree').querySelector('[data-request-key]')
+   if(first){first.focus();first.click()}
+ }else if(event.key==='ArrowDown'){
+   event.preventDefault();clearTimeout(searchTimer);changeCollectionSearch()
+   $('#tree').querySelector('.collection-node button')?.focus()
+ }
+})
+$('#clearCollectionSearch').onclick=()=>{collectionSearch.value='';clearTimeout(searchTimer);changeCollectionSearch();collectionSearch.focus()}
+$('#collapseCollections').onclick=()=>{
+ if(collectionSearch.value.trim())for(const node of collectionIndex.folders)searchClosed.add(node.key)
+ else{expandedCollections.clear();rememberExpansion()}
+ visibleStart=0;visibleLimit=COLLECTION_PAGE;collectionScroll.scrollTop=0;drawTree(true)
+}
+$('#expandCollections').onclick=()=>{
+ if(collectionSearch.value.trim())searchClosed.clear()
+ else{for(const node of collectionIndex.folders)expandedCollections.add(node.key);rememberExpansion()}
+ visibleStart=0;visibleLimit=COLLECTION_PAGE;collectionScroll.scrollTop=0;drawTree(true)
+}
+$('#revealRequest').onclick=revealCurrent
 
 let queue=Promise.resolve()
 let collectionRevision
@@ -1182,7 +1366,7 @@ $('#responseFindNext').onclick=()=>stepResponseFind(1)
 $('#responseFindPrev').onclick=()=>stepResponseFind(-1)
 $('#responseFindClose').onclick=()=>{clearResponseSearch();$('#findResponse').focus()}
 document.addEventListener('keydown',event=>{
- if(event.isComposing||!(event.metaKey||event.ctrlKey)||event.key.toLowerCase()!=='f')return
+ if(event.isComposing||event.shiftKey||!(event.metaKey||event.ctrlKey)||event.key.toLowerCase()!=='f')return
  if(document.querySelector('dialog[open]')||event.target.closest?.('input,textarea,[contenteditable="true"]'))return
  event.preventDefault()
  openResponseFind()
@@ -1242,6 +1426,7 @@ function paletteCommands(){
    ['Manage environments','',()=>manageEnvironments()],
    ['Compare responses side by side','',()=>compare.toggle()],
  ['Settings…','⌘,',openSettings],
+   ['Find collections and requests',mod+'Shift+F',focusCollectionSearch],
    ['Toggle sidebar',mod+'B',()=>setSidebar(document.querySelector('.workspace').classList.contains('no-sidebar'))],
    ['Cycle theme: '+themeMode,'',()=>cycleTheme()],
    ['Copy response body','',()=>{$('#copyResponse').click()}],
@@ -1312,7 +1497,7 @@ function saveFromKeyboard(){(current?.source?$('#update'):$('#save')).click()}
 document.addEventListener('keydown',event=>{
  if(event.isComposing||event.altKey||!(event.metaKey||event.ctrlKey)||document.querySelector('dialog[open]'))return
  const key=event.key.toLowerCase()
- const action=key==='k'?()=>openPalette():key==='e'&&event.shiftKey?()=>openPalette('@'):
+ const action=key==='f'&&event.shiftKey?focusCollectionSearch:key==='k'?()=>openPalette():key==='e'&&event.shiftKey?()=>openPalette('@'):
    key==='enter'?()=>$('#send').click():key==='l'?()=>url.focus():
    key==='t'?()=>$('#newRequest').click():key==='s'?saveFromKeyboard:
    key==='b'?()=>setSidebar(document.querySelector('.workspace').classList.contains('no-sidebar')):
@@ -1321,23 +1506,40 @@ document.addEventListener('keydown',event=>{
  if(action){event.preventDefault();action()}
 })
 const resize=$('#resize')
-function sidebarWidth(width){
- const value=Math.round(Math.max(160,Math.min(360,width)))
+let preferredSidebarWidth=280
+try{
+ const saved=Number(localStorage.getItem('rsman.sidebarWidth'))
+ if(Number.isFinite(saved)&&saved>=160&&saved<=520)preferredSidebarWidth=saved
+}catch{}
+function persistSidebarWidth(){try{localStorage.setItem('rsman.sidebarWidth',String(preferredSidebarWidth))}catch{}}
+function sidebarWidth(width,remember=true,persist=remember){
+ if(remember){
+   preferredSidebarWidth=Math.round(Math.max(160,Math.min(520,width)))
+   if(persist)persistSidebarWidth()
+ }
+ const viewport=window.innerWidth
+ const max=viewport<=700?Math.max(160,Math.floor(viewport*.42)):Math.max(160,Math.min(520,viewport-520))
+ const value=Math.min(max,preferredSidebarWidth)
  document.documentElement.style.setProperty('--sidebar',value+'px')
- resize.setAttribute('aria-valuenow',value)
+ resize.setAttribute('aria-valuemax',String(max))
+ resize.setAttribute('aria-valuenow',String(value))
 }
+sidebarWidth(preferredSidebarWidth,false)
+window.addEventListener('resize',()=>sidebarWidth(preferredSidebarWidth,false))
 resize.onpointerdown=event=>{
+ if(event.button!==0)return
+ event.preventDefault()
  resize.setPointerCapture(event.pointerId)
  const start=event.clientX,width=$('.sidebar').offsetWidth
- resize.onpointermove=move=>sidebarWidth(width+move.clientX-start)
+ resize.onpointermove=move=>sidebarWidth(width+move.clientX-start,true,false)
 }
-resize.onlostpointercapture=()=>{resize.onpointermove=null}
-resize.ondblclick=()=>sidebarWidth(240)
+resize.onlostpointercapture=()=>{resize.onpointermove=null;persistSidebarWidth()}
+resize.ondblclick=()=>sidebarWidth(280)
 resize.title='Drag to resize. Double-click to reset.'
 resize.onkeydown=event=>{
- if(!['ArrowLeft','ArrowRight'].includes(event.key))return
+ if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return
  event.preventDefault()
- sidebarWidth($('.sidebar').offsetWidth+(event.key==='ArrowLeft'?-10:10))
+ sidebarWidth(event.key==='Home'?160:event.key==='End'?Number(resize.getAttribute('aria-valuemax')):$('.sidebar').offsetWidth+(event.key==='ArrowLeft'?-16:16))
 }
 
 const paneResize=$('#paneResize'),panes=$('.panes')

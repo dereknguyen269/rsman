@@ -41,7 +41,7 @@
   --radius: 8px;
   --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px;
   --radius-panel: 12px;
-  --sidebar: 240px;
+  --sidebar: 280px;
   --mono: "JetBrains Mono", ui-monospace, monospace;
   font: 13px/1.5 Inter, system-ui, sans-serif;
   color: var(--text);
