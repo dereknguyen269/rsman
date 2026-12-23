@@ -118,9 +118,10 @@ export function parse(s){
     r.body=data.join('&')
     const ct=r.headers.find(h=>/^content-type$/i.test(h.key))?.value
     r.type=/json/i.test(ct??'')||(!ct&&json)?'JSON':(!ct||/urlencoded/i.test(ct))?'Form':'Raw'
-    r.form=rows(r.body)
+    if(r.type==='Form')r.form=rows(r.body)
     if(r.type==='Form'&&encode(r.form)!==r.body){
       r.type='Raw'
+      r.form=[]
       if(!ct)r.headers.push({key:'Content-Type',value:'application/x-www-form-urlencoded',on:true})
     }
   }

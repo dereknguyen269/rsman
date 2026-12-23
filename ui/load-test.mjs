@@ -197,7 +197,7 @@ export function createLoadTest({invoke, targets, build, envName}) {
   // runs saved before multi-request support carry name/method/url directly
   const runRequests = run => run.requests ?? [{name: run.name, method: run.method, url: run.url}]
   // most recent older run of the same requests and stages, used for the "vs previous run" line
-  const previousOf = (reqs, stages, before = Infinity) => loadRuns().find(r => r.at < before && runSignature(runRequests(r), r.scenario.stages) === runSignature(reqs, stages))?.summary
+  const previousOf = (reqs, {stages, pause}, before = Infinity) => loadRuns().find(r => r.at < before && runSignature(runRequests(r), r.scenario.stages, r.scenario.pause) === runSignature(reqs, stages, pause))?.summary
   function drawHistory() {
     const runs = loadRuns(), box = $('#loadRuns'); box.replaceChildren()
     $('#loadHistory').hidden = !runs.length
@@ -208,7 +208,7 @@ export function createLoadTest({invoke, targets, build, envName}) {
       el('span', `${runRequests(run).length > 1 ? runRequests(run).length + ' requests' : runRequests(run)[0].name} · ${TEMPLATES[run.template]?.label ?? 'Custom'}`, 'grow', b)
       el('span', `p95 ${ms(run.summary.latency.p95)} · ${run.summary.rps.toFixed(0)}/s`, '', b)
       b.onclick = () => {
-        showResult(run.summary, {requests: runRequests(run), previous: previousOf(runRequests(run), run.scenario.stages, run.at)})
+        showResult(run.summary, {requests: runRequests(run), previous: previousOf(runRequests(run), run.scenario, run.at)})
         template = run.template; stages = structuredClone(run.scenario.stages)
         $('#loadP95').value = run.scenario.p95 ?? ''; $('#loadErr').value = run.scenario.errorRate ?? ''
         drawSetup(); status.textContent = 'Past run from ' + new Date(run.at).toLocaleString() + '. Settings restored; press Run to repeat.'
@@ -232,7 +232,7 @@ export function createLoadTest({invoke, targets, build, envName}) {
   $('#loadCancel').onclick = () => invoke('cancel_request', {requestId: runId})
   $('#loadRun').onclick = async () => {
     const chosen = [...picked].sort((x, y) => x - y).map(i => list[i])
-    const scenario = {stages: stages.map(s => ({...s})), p95: number($('#loadP95')), errorRate: number($('#loadErr'))}
+    const scenario = {stages: stages.map(s => ({...s})), p95: number($('#loadP95')), errorRate: number($('#loadErr')), pause: TEMPLATES[template]?.pause}
     let script
     try {
       if (!chosen.length) throw Error('Pick at least one request')
@@ -254,7 +254,7 @@ export function createLoadTest({invoke, targets, build, envName}) {
     try {
       const summary = summarize(await invoke('k6_run', {script, requestId: runId}), chosen.map(t => redactText(t.name,secretValues(t.request))))
       const meta = {requests: chosen.map(t => ({name: redactText(t.name,secretValues(t.request)), method: t.request.method, url: redactUrl(t.request.url,secretValues(t.request))}))}
-      const previous = previousOf(meta.requests, scenario.stages)
+      const previous = previousOf(meta.requests, scenario)
       saveRuns([{id: runId, at: Date.now(), ...meta, template, scenario, summary}, ...loadRuns()])
       showResult(summary, {...meta, previous}); text = 'Finished.'
     } catch (e) { text = String(e.message ?? e).includes('CANCELLED') ? 'Stopped.' : 'k6 failed: ' + (e.message ?? e) }

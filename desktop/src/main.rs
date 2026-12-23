@@ -89,6 +89,17 @@ fn message(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
+// reqwest's own text stops at "error sending request"; the reason is in its sources.
+fn reason(error: impl std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        text = format!("{text}: {cause}");
+        source = cause.source();
+    }
+    text
+}
+
 fn reject_link(path: &Path) -> Result<(), String> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.is_symlink() => Err("Workspace contains a symbolic link".into()),
@@ -240,7 +251,7 @@ async fn send_request(state: State<'_, App>, request: Request, request_id: Strin
         let mut builder = client.request(method, url).headers(headers);
         if let Some(body) = request.body { builder = builder.body(body); }
         if let Some(bytes) = request.bytes { builder = builder.body(bytes); }
-        let mut response = builder.send().await.map_err(|e| message(e.without_url()))?;
+        let mut response = builder.send().await.map_err(|e| reason(e.without_url()))?;
         let status = response.status();
         let mut output = format!("{:?} {} {}\n", response.version(), status.as_u16(), status.canonical_reason().unwrap_or(""));
         for (name, value) in response.headers() {
@@ -248,7 +259,7 @@ async fn send_request(state: State<'_, App>, request: Request, request_id: Strin
         }
         output.push('\n');
         let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(message)? {
+        while let Some(chunk) = response.chunk().await.map_err(|e| reason(e.without_url()))? {
             if output.len() + bytes.len() + chunk.len() > LIMIT {
                 return Err("Response exceeds 16 MiB".into());
             }
@@ -438,6 +449,19 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn errors_name_their_cause() {
+        #[derive(Debug)]
+        struct Outer(std::io::Error);
+        impl std::fmt::Display for Outer {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("error sending request") }
+        }
+        impl std::error::Error for Outer {
+            fn source(&self) -> Option<&(dyn std::error::Error + 'static)> { Some(&self.0) }
+        }
+        assert_eq!(reason(Outer(std::io::Error::other("connection refused"))), "error sending request: connection refused");
+    }
 
     fn snapshot(workspace: &Workspace) -> Value {
         serde_json::from_str(&workspace.access("load", None, None).unwrap()).unwrap()

@@ -1,6 +1,6 @@
 // Pure helpers for k6 load tests: scenario templates, script generation, result summary
 export const TEMPLATES = {
-  smoke: {label: 'Smoke', hint: '1 user for 10 s. Checks the endpoint works under minimal load.', stages: [{seconds: 10, target: 1}], p95: 1000},
+  smoke: {label: 'Smoke', hint: '1 user for 10 s, pausing 1 s between requests. Checks the endpoint works under minimal load.', pause: 1, stages: [{seconds: 10, target: 1}], p95: 1000},
   load: {label: 'Load', hint: 'Ramp to 10 users, hold, ramp down. Typical day-to-day traffic.', stages: [{seconds: 10, target: 10}, {seconds: 40, target: 10}, {seconds: 10, target: 0}], p95: 800},
   stress: {label: 'Stress', hint: 'Keep adding users up to 100 to find where the API starts to struggle.', stages: [{seconds: 20, target: 20}, {seconds: 20, target: 50}, {seconds: 20, target: 100}, {seconds: 10, target: 0}], p95: 2000},
   spike: {label: 'Spike', hint: 'Sudden jump from 5 to 100 users, then back. Tests recovery from a burst.', stages: [{seconds: 10, target: 5}, {seconds: 5, target: 100}, {seconds: 20, target: 100}, {seconds: 5, target: 5}, {seconds: 20, target: 5}], p95: 2000},
@@ -36,14 +36,14 @@ function joinHeaders(headers) {
 }
 
 // Two runs are comparable only when they sent the same requests through the same stages.
-export const runSignature = (requests, stages) => JSON.stringify([requests.map(q => [q.method, q.url]), stages.map(s => [s.seconds, s.target])])
+export const runSignature = (requests, stages, pause) => JSON.stringify([requests.map(q => [q.method, q.url]), stages.map(s => [s.seconds, s.target]), ...(pause ? [pause] : [])])
 
 // requests: resolved [{method,url,headers,body}]. Each runs as its own k6 scenario, all at the same time.
 export function k6Script(requests, scenario) {
   if (!Array.isArray(requests)) requests = [requests]
   validate(scenario, requests.length)
   if(requests.some(r=>r.bytes))throw Error('Multipart load tests are not supported yet. Send multipart requests in the request editor.')
-  const {stages, p95, errorRate} = scenario, many = requests.length > 1, thresholds = {}
+  const {stages, p95, errorRate, pause} = scenario, many = requests.length > 1, thresholds = {}
   const ids = requests.map((_, i) => 'r' + (i + 1))
   if (!many) {
     if (p95 != null) thresholds.http_req_duration = [`p(95)<${p95}`]
@@ -57,13 +57,13 @@ export function k6Script(requests, scenario) {
   const scenarios = Object.fromEntries(ids.map(id => [id, {executor: 'ramping-vus', startVUs: 1, stages: steps, exec: id}]))
   const list = requests.map(({method, url, headers, body}) => ({method, url, body, headers: joinHeaders(headers)}))
   return `import http from 'k6/http'
-import {check} from 'k6'
+import {check${pause ? ',sleep' : ''}} from 'k6'
 export const options=${JSON.stringify({scenarios, thresholds})}
 const R=${JSON.stringify(list)}
 function run(i){
   const q=R[i],tags={req:'r'+(i+1)}
   const r=http.request(q.method,q.url,q.body,{headers:q.headers,tags,redirects:0})
-  check(r,{'status < 400':r=>r.status<400},tags)
+  check(r,{'status < 400':r=>r.status<400},tags)${pause ? `\n  sleep(${Number(pause)})` : ''}
 }
 ${ids.map((id, i) => `export function ${id}(){run(${i})}`).join('\n')}
 `

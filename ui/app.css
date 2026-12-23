@@ -631,3 +631,9 @@ th[aria-sort="ascending"] .sort-arrow, th[aria-sort="descending"] .sort-arrow { 
 .load-spinner { flex:none; width:20px; height:20px; border-radius:50%; border:2px solid var(--border); border-top-color:var(--accent); animation:load-spin .8s linear infinite; }
 @keyframes load-spin { to { transform:rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .load-spinner { animation:none; } }
+
+/* Buttons use line-height 1, which clips descenders wherever overflow is hidden. */
+.request-name,.palette-label,.palette-meta,.load-run .grow,.load-target .grow,.open-tab button:first-child { line-height:1.5; }
+/* Tabs keep a usable width; the request actions drop to their own row when space runs out. */
+.tabs-bar { flex-wrap:wrap; }
+.tabs-bar #tabs { flex:1 1 max-content; }
