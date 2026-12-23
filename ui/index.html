@@ -10,7 +10,9 @@
 <body>
 <a class="skip-link" href="#url">Skip to request URL</a>
 <header class="top-bar" data-tauri-drag-region>
-  <div class="brand"><img src="brand.png" alt="" width="28" height="28"><strong>rs<span class="brand-accent">man</span></strong></div><span class="workspace-name" title="Requests are saved in this local workspace">Local workspace</span>
+  <div id="holidayLayer" class="holiday-layer" aria-hidden="true"></div>
+  <div class="brand"><img src="brand.png" alt="" width="28" height="28"><strong>rs<span class="brand-accent">man</span></strong><span id="holidaySymbol" class="holiday-symbol" aria-hidden="true"></span></div><span class="workspace-name" title="Requests are saved in this local workspace">Local workspace</span>
+  <span id="holidayBadge" class="holiday-badge" hidden><span id="holidayLabel"></span></span>
   <button id="search" class="search-button"><span data-icon="search"></span>Command palette <kbd data-shortcut="K">⌘K</kbd></button>
   <label class="environment"><span>Environment</span> <select id="env" aria-label="Environment"><option value="">No environment</option></select></label>
   <button id="themeToggle" class="icon-btn" type="button" aria-label="Theme: system"><span data-icon="monitor"></span></button>
@@ -197,6 +199,9 @@
 </dialog>
 <dialog id="settingsDialog" aria-label="Settings"><h2>Settings</h2>
   <label class="setting-row">Theme <select id="settingsTheme"><option value="system">System</option><option value="dark">Dark</option><option value="light">Light</option></select></label>
+  <label class="setting-row">Holiday effects <input id="holidayEnabled" type="checkbox" checked aria-describedby="holidayHint"></label>
+  <p class="empty-hint" id="holidayHint">A brief, optional celebration in the title bar on selected holidays. Follows your system’s reduced motion setting.</p>
+  <div class="setting-row holiday-preview-row"><label for="holidayPreview">Preview</label><select id="holidayPreview"></select><button id="holidayPreviewButton" type="button">Show</button></div>
   <div class="setting-row">Saved drafts <button id="clearDrafts" type="button">Clear drafts</button></div>
   <div class="setting-row">Command line <button id="installCli" type="button">Install rsman-run</button></div>
   <p class="empty-hint" id="cliHint">Adds the rsman-run command for CI and scripts. Needs Node.js 22+.</p>
