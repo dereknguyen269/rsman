@@ -65,7 +65,12 @@ jobs:
           if-no-files-found: error
   release:
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    # One-time owner-requested v0.2.5 release from this exact release commit.
+    # Remove the extra main-push path after the release is verified.
+    if: >-
+      startsWith(github.ref, 'refs/tags/v') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+       github.event.head_commit.message == 'chore(release): v0.2.5 holiday edition')
     concurrency:
       group: rsman-release-${{ github.ref }}
       cancel-in-progress: false
@@ -87,19 +92,42 @@ jobs:
             exit 1
           fi
 
-          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          TAG="$GITHUB_REF_NAME"
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            TAG=v0.2.5
+            # Only publish the exact four versioned artifacts from this run.
+            [[ ${#files[@]} -eq 4 ]] || { echo "Expected four release assets"; exit 1; }
+            for extension in dmg deb exe tgz; do
+              found=0
+              for file in "${files[@]}"; do
+                [[ "$file" != *."$extension" ]] || found=$((found + 1))
+              done
+              [[ "$found" -eq 1 ]] || { echo "Missing or duplicate $extension artifact"; exit 1; }
+            done
+            for file in "${files[@]}"; do
+              [[ "${file##*/}" == *0.2.5* ]] || { echo "Wrong release asset version: $file"; exit 1; }
+            done
+            if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha > /tmp/rsman-tag-sha; then
+              [[ "$(cat /tmp/rsman-tag-sha)" == "$GITHUB_SHA" ]] || { echo "Tag exists at another commit"; exit 1; }
+            else
+              # Create a lightweight tag at the verified build commit; the
+              # workflow token does not trigger recursive push workflows.
+              gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA"
+            fi
+          fi
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release already exists; uploading missing assets only."
-            existing=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets)
+            existing=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets)
             for file in "${files[@]}"; do
               name=${file##*/}
               if jq -e --arg name "$name" '.assets | any(.name == $name)' <<<"$existing" >/dev/null; then
                 echo "Keeping existing asset: $name"
               else
-                gh release upload "$GITHUB_REF_NAME" "$file" --repo "$GITHUB_REPOSITORY"
+                gh release upload "$TAG" "$file" --repo "$GITHUB_REPOSITORY"
               fi
             done
           else
-            gh release create "$GITHUB_REF_NAME" "${files[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+            gh release create "$TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
           fi
         env:
           GH_TOKEN: ${{ github.token }}

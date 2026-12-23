@@ -2589,7 +2589,7 @@ dependencies = [
 
 [[package]]
 name = "rsman"
-version = "0.2.3"
+version = "0.2.5"
 dependencies = [
  "base64 0.22.1",
  "reqwest 0.12.28",
