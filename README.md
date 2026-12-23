@@ -14,7 +14,9 @@ rsman is a lightweight, local-first desktop API client built with Rust and Tauri
 
 If installation fails, report the exact release, architecture and error message in [GitHub Issues](https://github.com/dereknguyen269/rsman/issues). For reproducible installer sizes, see [benchmarks](docs/benchmarks.md). Features described below refer to this source branch; the latest published binary may lag the changes.
 
-![Request and response](docs/screenshots/request-response.png)
+![rsman v0.2.6 Christmas title bar in dark theme, showing saved requests and a JSON response](docs/screenshots/christmas-dark.png)
+
+*Christmas theme in v0.2.6 — captured from the app UI with demo API data in Chromium. [Standard workspace screenshot](docs/screenshots/request-response.png).*
 
 | Table view for JSON lists | Compare two responses |
 | --- | --- |
@@ -62,6 +64,10 @@ Import Postman accepts collection v2.1 JSON, nested folders, inherited supported
 Selected celebrations add festive title-bar decorations and a brief animation, using your device’s local date. Christmas (Dec 20–26), New Year (Dec 30–Jan 2), Vietnamese Tết (two days before Lunar New Year through four days after, calendar dates through 2031), Valentine’s Day, April 29–May 2, Vietnam National Day (Sep 1–3), and Halloween (Oct 30–31). These are decorative windows, not official holiday leave schedules.
 
 Open **Settings → Holiday effects** to turn them off or preview any celebration. Reduced motion disables animation automatically. The effects run locally, never cover the request/response panes, and stop after a few seconds. Christmas features a mini tree, colorful string lights and more visible snowfall. The static decorations stay throughout the entire window; a brief animation plays on launch or when the app crosses into a new holiday date.
+
+![rsman v0.2.6 Christmas title bar in light theme, showing exact large JSON IDs in table view](docs/screenshots/christmas-light.png)
+
+*Light theme with the same festive decorations and demo data. No real API credentials or customer data are shown.*
 
 ## Upgrading
 
