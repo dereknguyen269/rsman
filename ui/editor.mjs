@@ -523,6 +523,7 @@ function requestRow(parent,item,action){
  return b
 }
 function openSaved(item){
+ if(editorArea.dataset.layout==='response'||panes.classList.contains('comparing')&&!editorArea.classList.contains('wide'))setPaneLayout('request')
  const existing=tabs.find(t=>t.source===item)
  if(existing && current!==existing){current.view=tab;activate(existing)}
  else if(!existing)openTab(item.name,item.request,item)
@@ -533,7 +534,7 @@ const expandedCollections=readExpanded(collectionStorage),searchClosed=new Set()
 let collectionIndex,indexedFolders,lastCollectionQuery,searchTimer,visibleStart=0,visibleLimit=COLLECTION_PAGE
 const formatCollectionCount=n=>n.toLocaleString('en-US')
 const quickState={pinned:{limit:20},favorite:{limit:20}}
-let collectionFocus
+let collectionFocus, normalLibraryPosition=null
 function rememberExpansion(){saveExpanded(collectionStorage,expandedCollections)}
 function focusedControl(){
  const active=document.activeElement
@@ -547,6 +548,9 @@ function restoreLibraryFocus(key){
 function setCurrentLibraryRow(){
  const node=current?.source&&collectionIndex?.byItem.get(current.source)
  $('#revealRequest').disabled=!node
+ const context=$('#collectionContext'),path=$('#collectionPath')
+ context.hidden=!node
+ if(node){path.textContent=node.parent?.label||'Workspace root';path.title=node.label;path.onclick=revealCurrent}
  for(const row of collectionScroll.querySelectorAll('[data-request-key]')){
    if(row.dataset.requestKey===node?.key)row.setAttribute('aria-current','true')
    else row.removeAttribute('aria-current')
@@ -566,6 +570,7 @@ function revealNode(node){
  clearTimeout(searchTimer)
  collectionSearch.value=''
  lastCollectionQuery=''
+ normalLibraryPosition=null
  searchClosed.clear()
  revealAncestors(node,expandedCollections)
  if(node.folder)expandedCollections.add(node.key)
@@ -697,12 +702,14 @@ function drawTree(force=false){
    }
  }
  if(!force&&!changed&&query===lastCollectionQuery){setCurrentLibraryRow();return}
- const queryChanged=query!==lastCollectionQuery
- const beforeScroll=collectionScroll.scrollTop
+ let beforeScroll=collectionScroll.scrollTop
  const focused=collectionFocus||focusedControl()
  if(query!==lastCollectionQuery){
    searchClosed.clear()
-   visibleStart=0;visibleLimit=COLLECTION_PAGE
+   if(query&&!lastCollectionQuery)normalLibraryPosition={start:visibleStart,limit:visibleLimit,scroll:beforeScroll}
+   if(!query&&normalLibraryPosition){
+     ({start:visibleStart,limit:visibleLimit,scroll:beforeScroll}=normalLibraryPosition);normalLibraryPosition=null
+   }else{visibleStart=0;visibleLimit=COLLECTION_PAGE;beforeScroll=0}
    lastCollectionQuery=query
  }
  const project=projectCollections(collectionIndex,query,expandedCollections,searchClosed)
@@ -759,12 +766,10 @@ function drawTree(force=false){
    }
  }
  setCurrentLibraryRow()
- collectionScroll.scrollTop=queryChanged?0:beforeScroll
+ collectionScroll.scrollTop=beforeScroll
  restoreLibraryFocus(focused)
 }
 function changeCollectionSearch(){
- searchClosed.clear();visibleStart=0;visibleLimit=COLLECTION_PAGE
- collectionScroll.scrollTop=0
  drawTree(true)
 }
 collectionSearch.addEventListener('input',()=>{
@@ -796,6 +801,26 @@ $('#expandCollections').onclick=()=>{
  visibleStart=0;visibleLimit=COLLECTION_PAGE;collectionScroll.scrollTop=0;drawTree(true)
 }
 $('#revealRequest').onclick=revealCurrent
+$('#tree').addEventListener('keydown',event=>{
+ const controls=[...$('#tree').querySelectorAll('.collection-node > [data-library-control]:not(.item-actions)')]
+ const active=event.target,index=controls.indexOf(active)
+ if(index<0||!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Home','End'].includes(event.key))return
+ event.preventDefault()
+ let next=event.key==='Home'?controls[0]:event.key==='End'?controls.at(-1):event.key==='ArrowUp'?controls[index-1]:event.key==='ArrowDown'?controls[index+1]:null
+ const nodeKey=active.dataset.libraryControl.slice(5)
+ const node=projectCollections(collectionIndex,collectionSearch.value,expandedCollections,searchClosed).rows.find(row=>row.node.key===nodeKey)?.node
+ if(event.key==='ArrowRight'&&node?.folder){
+   if(active.getAttribute('aria-expanded')==='false'){active.click();return}
+   const child=node.children.find(c=>controls.some(b=>b.dataset.libraryControl==='tree-'+c.key))
+   if(child)next=controls.find(b=>b.dataset.libraryControl==='tree-'+child.key)
+ }else if(event.key==='ArrowLeft'){
+   if(node?.folder&&active.getAttribute('aria-expanded')==='true'){active.click();return}
+   if(node?.parent){next=controls.find(c=>c.dataset.libraryControl==='tree-'+node.parent.key);if(!next&&!collectionSearch.value.trim()){revealNode(node.parent);return}}
+ }
+ if(!next&&event.key==='ArrowDown'&&index===controls.length-1)next=$('#tree .collection-more:last-child')
+ if(!next&&event.key==='ArrowUp'&&index===0&&visibleStart>0)next=$('#tree .collection-more:first-child')
+ next?.focus()
+})
 
 let queue=Promise.resolve()
 let collectionRevision
@@ -892,12 +917,13 @@ function setCollectionBusy(busy){
  collectionBusy=busy
  for(const control of collectionDialog.querySelectorAll('input,select,button'))control.disabled=busy
 }
-async function submitCollection(change){
+async function submitCollection(change,reveal){
  setCollectionBusy(true)
  collectionError.textContent=''
  try{
    await saveTree(change)
    collectionDialog.close()
+   if(reveal)revealNode(collectionIndex.byItem.get(reveal))
  }catch(error){collectionError.textContent=error.message??String(error)}
  finally{setCollectionBusy(false)}
 }
@@ -908,19 +934,19 @@ $('#collectionForm').onsubmit=event=>{
  if(collectionBusy)return
  const {mode,item,tab:sourceTab,options}=collectionAction
  const parent=options[parentCollection.value]?.item
- if(mode==='move')return submitCollection(items=>({next:moveItem(items,item,parent)}))
+ if(mode==='move')return submitCollection(items=>({next:moveItem(items,item,parent)}),item)
  const name=itemName.value.trim()
  if(!name){collectionError.textContent='Enter a name.';itemName.focus();return}
  if(mode==='rename'){
    if(name===item.name){collectionDialog.close();return}
    const renamed={...item,name}
-   return submitCollection(items=>({next:editItem(items,item,renamed),commit:()=>updateSource(item,renamed)}))
+   return submitCollection(items=>({next:editItem(items,item,renamed),commit:()=>updateSource(item,renamed)}),renamed)
  }
  const created=mode==='save'?{name,request:safeRequest(sourceTab.r,effectiveEnvironment())}:{name,items:[]}
  return submitCollection(items=>({
    next:addItem(items,parent,created),
    commit:mode==='save'?()=>{sourceTab.source=created;sourceTab.name=name}:null
- }))
+ }),created)
 }
 function toggleFlag(item,flag){
  const replacement=withFlag(item,flag,!item[flag])
@@ -1209,6 +1235,7 @@ handler('#send',async()=>{
  clearResponseSearch()
  t.busy=true;t.testResults=[];t.response=null;t.responseError=null
  t.sendId='req-'+Date.now()+'-'+(++sendSequence)
+ const layoutAtSend=editorArea.dataset.layout
  responseView(t)
  const start=performance.now()
  const timer=setInterval(()=>{
@@ -1237,7 +1264,13 @@ handler('#send',async()=>{
  finally{
   clearInterval(timer)
   t.busy=false;t.sendId=null
-  if(t===current)responseView(t)
+  if(t===current){
+    responseView(t)
+    if(editorArea.dataset.layout===layoutAtSend){
+      if(layoutAtSend==='request')setPaneLayout('response')
+      else if(layoutAtSend==='auto'&&editorArea.classList.contains('narrow'))$('.response-pane').scrollIntoView({block:'start'})
+    }
+  }
   refreshFooter()
  }
 })
@@ -1371,7 +1404,7 @@ document.addEventListener('keydown',event=>{
  event.preventDefault()
  openResponseFind()
 })
-handler('#newRequest',()=>{openTab('Untitled');url.focus()})
+handler('#newRequest',()=>{openTab('Untitled');focusUrl()})
 function showLibrary(history){
  $('#collectionView').hidden=history
  $('#historyView').hidden=!history
@@ -1385,12 +1418,12 @@ for(const b of document.querySelectorAll('#responseTabs button')){
 function tablistKeys(nav){
  nav.addEventListener('keydown',event=>{
   if(!['ArrowRight','ArrowLeft','Home','End'].includes(event.key))return
-  const buttons=[...nav.querySelectorAll('[role=tab]')]
+  const buttons=[...nav.querySelectorAll('[role=tab]')].filter(b=>!b.hidden&&!b.disabled&&b.getClientRects().length)
   const index=buttons.indexOf(document.activeElement)
   if(index<0)return
   event.preventDefault()
   const next=event.key==='Home'?0:event.key==='End'?buttons.length-1:(index+(event.key==='ArrowRight'?1:-1)+buttons.length)%buttons.length
-  buttons[next].focus()
+  buttons[next].focus();buttons[next].scrollIntoView({block:'nearest',inline:'nearest'})
   buttons[next].click()
  })
 }
@@ -1403,7 +1436,8 @@ const searchDialog=$('#searchDialog'),searchInput=$('#searchInput'),searchResult
 const mac=/Mac|iPhone|iPad/.test(navigator.platform)
 const mod=mac?'⌘':'Ctrl+'
 if(!mac)for(const key of document.querySelectorAll('kbd[data-shortcut]'))key.textContent=mod+key.dataset.shortcut
-let paletteIndex=0
+let paletteIndex=0,palettePage=0,paletteItems=[],paletteEntries=[]
+const PALETTE_PAGE=100
 function paletteCommands(){
  const entries=[]
  function visit(items,path=[]){
@@ -1420,11 +1454,11 @@ function paletteCommands(){
  })))
  const commands=[
    ['New request',mod+'T',()=>$('#newRequest').click()],
-   ['Focus URL',mod+'L',()=>url.focus()],
+   ['Focus URL',mod+'L',focusUrl],
    ['Send request',mod+'↵',()=>$('#send').click()],
    ['Save request',mod+'S',()=>saveFromKeyboard()],
    ['Manage environments','',()=>manageEnvironments()],
-   ['Compare responses side by side','',()=>compare.toggle()],
+   ['Compare responses side by side','',()=>{if(editorArea.dataset.layout==='request')setPaneLayout('response');compare.toggle()}],
  ['Settings…','⌘,',openSettings],
    ['Find collections and requests',mod+'Shift+F',focusCollectionSearch],
    ['Toggle sidebar',mod+'B',()=>setSidebar(document.querySelector('.workspace').classList.contains('no-sidebar'))],
@@ -1445,45 +1479,60 @@ function selectPalette(index){
  searchInput.setAttribute('aria-activedescendant',active.id)
  active.scrollIntoView({block:'nearest'})
 }
-function searchRequests(){
+function drawPalettePage(index=0){
  searchResults.replaceChildren()
- let query=searchInput.value.toLowerCase().trim()
- const group=query.startsWith('@')?'Environment':query.startsWith('>')?'Command':''
- if(group)query=query.slice(1).trim()
- const words=query.split(/\s+/).filter(Boolean)
- const items=paletteCommands().filter(item=>(!group||group===item.group)&&
-   words.every(word=>[item.group,item.label,item.meta,item.terms].join(' ').toLowerCase().includes(word)))
+ const start=palettePage*PALETTE_PAGE,items=paletteItems.slice(start,start+PALETTE_PAGE)
  for(const [i,item] of items.entries()){
    const row=button(searchResults,'',()=>{
      searchDialog.close()
      requestAnimationFrame(()=>{try{item.run()}catch(error){showError(error)}})
    })
    row.className='palette-entry'
-   row.id='palette-option-'+i
+   row.id='palette-option-'+(start+i)
    row.tabIndex=-1
    row.setAttribute('role','option')
+   row.setAttribute('aria-posinset',String(start+i+1));row.setAttribute('aria-setsize',String(paletteItems.length))
    element(row,'span',item.group).className='palette-group'
    element(row,'span',item.label).className='palette-label'
    element(row,'span',item.meta).className='palette-meta'
+   row.title=item.label+' · '+item.meta
  }
  if(!items.length)element(searchResults,'p','No matches.').className='empty'
- selectPalette(0)
+ $('#palettePageInfo').textContent=items.length?(start+1)+'–'+(start+items.length)+' of '+paletteItems.length.toLocaleString()+' matches':'0 matches'
+ $('#palettePrevious').disabled=palettePage===0
+ $('#paletteNext').disabled=start+items.length>=paletteItems.length
+ searchResults.scrollTop=0
+ selectPalette(index)
 }
+function searchRequests(){
+ let query=searchInput.value.toLowerCase().trim()
+ const group=query.startsWith('@')?'Environment':query.startsWith('>')?'Command':''
+ if(group)query=query.slice(1).trim()
+ const words=query.split(/\s+/).filter(Boolean)
+ const scoring=item=>!query?0:item.nameKey===query?0:item.nameKey.startsWith(query)?1:item.nameKey.includes(query)?2:3
+ paletteItems=paletteEntries.filter(item=>(!group||group===item.group)&&words.every(word=>item.searchKey.includes(word)))
+ if(query)paletteItems.sort((a,b)=>scoring(a)-scoring(b))
+ palettePage=0;drawPalettePage()
+}
+$('#palettePrevious').onclick=()=>{if(palettePage>0){palettePage--;drawPalettePage();searchInput.focus()}}
+$('#paletteNext').onclick=()=>{if((palettePage+1)*PALETTE_PAGE<paletteItems.length){palettePage++;drawPalettePage();searchInput.focus()}}
 function openPalette(filter=''){
  searchInput.value=filter
+ paletteEntries=paletteCommands().map(item=>({...item,nameKey:item.label.toLowerCase(),searchKey:[item.group,item.label,item.meta,item.terms].join(' ').toLowerCase()}))
  searchDialog.showModal()
  searchInput.setAttribute('aria-expanded','true')
  searchRequests()
  searchInput.focus()
 }
 handler('#search',()=>openPalette())
-searchDialog.onclose=()=>{searchInput.setAttribute('aria-expanded','false');searchInput.removeAttribute('aria-activedescendant')}
+searchDialog.onclose=()=>{searchInput.setAttribute('aria-expanded','false');searchInput.removeAttribute('aria-activedescendant');paletteEntries=[];paletteItems=[];searchResults.replaceChildren()}
 searchInput.oninput=searchRequests
 searchInput.onkeydown=event=>{
  if(event.isComposing)return
  if(event.key==='ArrowDown'||event.key==='ArrowUp'){
    event.preventDefault()
-   selectPalette(paletteIndex+(event.key==='ArrowDown'?1:-1))
+   const step=event.key==='ArrowDown'?1:-1,absolute=palettePage*PALETTE_PAGE+paletteIndex+step
+   if(paletteItems.length){const next=(absolute+paletteItems.length)%paletteItems.length,page=Math.floor(next/PALETTE_PAGE);if(page!==palettePage){palettePage=page;drawPalettePage(next%PALETTE_PAGE)}else selectPalette(next%PALETTE_PAGE)}
  }else if(event.key==='Escape'){
    event.preventDefault() // a search input otherwise keeps Escape for clearing itself
    searchDialog.close()
@@ -1493,12 +1542,13 @@ searchInput.onkeydown=event=>{
  }
 }
 $('#closeSearch').onclick=()=>searchDialog.close()
+function focusUrl(){showLoad(false);if(editorArea.dataset.layout==='response'||panes.classList.contains('comparing')&&!editorArea.classList.contains('wide'))setPaneLayout('request');url.focus()}
 function saveFromKeyboard(){(current?.source?$('#update'):$('#save')).click()}
 document.addEventListener('keydown',event=>{
  if(event.isComposing||event.altKey||!(event.metaKey||event.ctrlKey)||document.querySelector('dialog[open]'))return
  const key=event.key.toLowerCase()
  const action=key==='f'&&event.shiftKey?focusCollectionSearch:key==='k'?()=>openPalette():key==='e'&&event.shiftKey?()=>openPalette('@'):
-   key==='enter'?()=>$('#send').click():key==='l'?()=>url.focus():
+   key==='enter'?()=>$('#send').click():key==='l'?focusUrl:
    key==='t'?()=>$('#newRequest').click():key==='s'?saveFromKeyboard:
    key==='b'?()=>setSidebar(document.querySelector('.workspace').classList.contains('no-sidebar')):
    key==='w'?()=>{if(current)void closeTab(current)}:
@@ -1543,11 +1593,35 @@ resize.onkeydown=event=>{
 }
 
 const paneResize=$('#paneResize'),panes=$('.panes')
-function setRequestShare(share){
- const value=Math.max(30,Math.min(70,share))
+const editorArea=$('.editors')
+let preferredRequestShare=50
+function setRequestShare(share,remember=true){
+ if(remember)preferredRequestShare=Math.max(30,Math.min(70,share))
+ const width=Math.max(1,panes.clientWidth-7)
+ const min=Math.min(50,Math.max(30,420/width*100))
+ const value=Math.max(min,Math.min(100-min,preferredRequestShare))
  panes.style.setProperty('--request-share',String(value/100))
+ paneResize.setAttribute('aria-valuemin',String(Math.ceil(min)))
+ paneResize.setAttribute('aria-valuemax',String(Math.floor(100-min)))
  paneResize.setAttribute('aria-valuenow',String(Math.round(value)))
 }
+function setPaneLayout(mode){
+ editorArea.dataset.layout=mode
+ for(const b of $('#paneLayout').querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.dataset.layout===mode))
+}
+setPaneLayout('auto')
+$('#paneLayout').onclick=event=>{const b=event.target.closest('[data-layout]');if(b)setPaneLayout(b.dataset.layout)}
+const layoutObserver=new ResizeObserver(entries=>{
+ for(const {target,contentRect:{width}} of entries){
+   if(!width)continue
+   if(target===editorArea){
+     target.classList.toggle('narrow',width<860)
+     target.classList.toggle('wide',width>=1320)
+     setRequestShare(preferredRequestShare,false)
+   }else target.classList.toggle('compact',width< (target.id==='settings'?760:900))
+ }
+})
+for(const el of [editorArea,$('#settings'),$('#loadView')])layoutObserver.observe(el)
 paneResize.onpointerdown=event=>{
  const bounds=panes.getBoundingClientRect()
  paneResize.setPointerCapture(event.pointerId)

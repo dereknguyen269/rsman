@@ -69,6 +69,7 @@
           </div>
         </div>
         <div id="collectionCount" class="collection-count" role="status" aria-live="polite"></div>
+        <div id="collectionContext" class="collection-context" hidden><span>Current folder</span><button id="collectionPath" type="button"></button></div>
         <button id="reloadCollections" hidden>Reload collections</button>
       </div>
       <div id="collectionScroll" tabindex="0" aria-label="Scrollable collections">
@@ -95,6 +96,7 @@
         <button id="update" class="primary"><span data-icon="save"></span>Save</button>
       </div>
     </div>
+    <div class="pane-layout-bar"><span>View</span><div id="paneLayout" role="group" aria-label="Editor layout"><button type="button" data-layout="auto" aria-pressed="true">Auto</button><button type="button" data-layout="request" aria-pressed="false">Request</button><button type="button" data-layout="response" aria-pressed="false">Response</button></div></div>
     <div class="panes">
       <section class="request-pane" aria-label="Request">
         <div class="url-bar">
@@ -114,7 +116,7 @@
           <span id="responseStatus" hidden></span>
           <span id="responseMeta"></span>
           <span class="response-actions">
-            <button id="compareToggle" type="button" aria-pressed="false" title="Compare responses side by side. On narrow windows the request pane hides; ⌘↵ still sends."><span data-icon="columns"></span>Compare</button>
+            <button id="compareToggle" type="button" aria-pressed="false" title="Compare responses. Layout adapts to the available editor space."><span data-icon="columns"></span>Compare</button>
             <button id="copyResponse" type="button" disabled title="Copy response body"><span data-icon="copy"></span>Copy</button>
             <button id="saveResponse" type="button" disabled title="Save response body to a file"><span data-icon="download"></span>Save</button>
             <button id="findResponse" type="button" disabled title="Search in response (Ctrl+F)"><span data-icon="search"></span>Search</button>
@@ -174,9 +176,10 @@
       <div class="load-target-bar">
         <span id="loadCount" aria-live="polite"></span>
         <input id="loadFilter" type="search" placeholder="Filter…" aria-label="Filter requests" autocomplete="off" hidden>
-        <button id="loadAll" type="button">All</button><button id="loadNone" type="button">None</button>
+        <button id="loadAll" type="button">All matching</button><button id="loadNone" type="button">None matching</button>
       </div>
       <div id="loadTargetList" class="load-target-list"></div>
+      <div class="result-pager" id="loadTargetPages"><span id="loadPageInfo" role="status"></span><button id="loadPrevious" type="button">Previous</button><button id="loadNext" type="button">Next</button></div>
     </fieldset>
     <div id="loadTemplates" class="load-templates" role="group" aria-label="Scenario templates"></div>
     <p id="loadHint"></p>
@@ -237,6 +240,7 @@
   <input id="searchInput" type="search" placeholder="Search requests, environments, or commands" aria-label="Search commands" role="combobox" aria-controls="searchResults" aria-expanded="false" autocomplete="off">
   <p class="palette-hint"><kbd>@</kbd> environments <kbd>&gt;</kbd> commands <kbd>↑ ↓</kbd> navigate <kbd>↵</kbd> select</p>
   <div id="searchResults" role="listbox" aria-label="Matches"></div>
+  <div class="result-pager"><span id="palettePageInfo" role="status"></span><button id="palettePrevious" type="button">Previous</button><button id="paletteNext" type="button">Next</button></div>
   <div class="dialog-actions"><button id="closeSearch">Close <kbd>Esc</kbd></button></div>
 </dialog>
 <dialog id="settingsDialog" aria-label="Settings"><h2>Settings</h2>
