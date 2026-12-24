@@ -35,10 +35,11 @@ export function createLoadTest({invoke, targets, build, envName}) {
     drawSetup()
   }
   // targets: [{name, method, group, request}]; rows are updated in place so scroll and focus survive a click
-  let boxes = new Map(), groupBoxes = []
+  let boxes = new Map(), groupBoxes = [], targetPage=0
+  const TARGET_PAGE=100
   const visible = () => {
-    const q = $('#loadFilter').value.trim().toLowerCase()
-    return list.map((t, i) => i).filter(i => !q || (list[i].name + ' ' + list[i].group).toLowerCase().includes(q))
+    const words = $('#loadFilter').value.trim().toLowerCase().split(/\s+/).filter(Boolean)
+    return list.map((t, i) => i).filter(i => words.every(word=>[list[i].name,list[i].group,list[i].method,list[i].request.url].join(' ').toLowerCase().includes(word)))
   }
   function syncTargets() {
     for (const [i, c] of boxes) { c.checked = picked.has(i); c.closest('.load-target').classList.toggle('on', c.checked) }
@@ -48,21 +49,25 @@ export function createLoadTest({invoke, targets, build, envName}) {
     }
     $('#loadCount').textContent = `${picked.size} of ${list.length} selected`
   }
-  function change(idxs, on) { for (const i of idxs) on ? picked.add(i) : picked.delete(i); syncTargets(); drawSetup() }
+  function change(idxs, on) { for (const i of idxs) on ? picked.add(i) : picked.delete(i); syncTargets(); drawScenarioSummary() }
   function drawTargets() {
     const box = $('#loadTargetList'); box.replaceChildren(); boxes = new Map(); groupBoxes = []
     $('#loadFilter').hidden = list.length <= 6
-    const groups = new Map()
-    for (const i of visible()) { const g = list[i].group; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(i) }
+    const matches=visible(), groups = new Map()
+    for (const i of matches) { const g = list[i].group; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(i) }
+    const ordered=[...groups.values()].flat()
+    targetPage=Math.max(0,Math.min(targetPage,Math.ceil(ordered.length/TARGET_PAGE)-1))
+    const start=targetPage*TARGET_PAGE, pageIds=new Set(ordered.slice(start,start+TARGET_PAGE))
     for (const [group, idxs] of groups) {
+      const pageRows=idxs.filter(i=>pageIds.has(i));if(!pageRows.length)continue
       if (group || groups.size > 1) {
         const head = el('label', '', 'load-group', box), c = el('input', '', '', head); c.type = 'checkbox'
-        c.setAttribute('aria-label', 'Select all in ' + (group || 'ungrouped'))
+        c.setAttribute('aria-label', 'Select all matching in ' + (group || 'ungrouped'))
         c.onchange = () => change(idxs, c.checked)
         el('span', group || 'Ungrouped', '', head); el('small', String(idxs.length), '', head)
         groupBoxes.push({box: c, idxs})
       }
-      for (const i of idxs) {
+      for (const i of pageRows) {
         const row = el('label', '', 'load-target', box), c = el('input', '', '', row); c.type = 'checkbox'
         c.onchange = () => change([i], c.checked)
         el('code', list[i].method, 'method', row).dataset.method = list[i].method
@@ -71,10 +76,16 @@ export function createLoadTest({invoke, targets, build, envName}) {
       }
     }
     if (!groups.size) el('p', 'No requests match.', 'empty-hint', box)
+    $('#loadTargetPages').hidden=matches.length<=TARGET_PAGE
+    $('#loadPageInfo').textContent=matches.length?(start+1)+'–'+Math.min(start+TARGET_PAGE,matches.length)+' of '+matches.length.toLocaleString()+' matching':'0 matching'
+    $('#loadPrevious').disabled=targetPage===0;$('#loadNext').disabled=start+TARGET_PAGE>=matches.length
+    box.scrollTop=0
     $('#loadTargets').hidden = !list.length
     syncTargets()
   }
-  $('#loadFilter').oninput = drawTargets
+  $('#loadFilter').oninput = ()=>{targetPage=0;drawTargets()}
+  $('#loadPrevious').onclick=()=>{targetPage--;drawTargets()}
+  $('#loadNext').onclick=()=>{targetPage++;drawTargets()}
   $('#loadAll').onclick = () => change(visible(), true)
   $('#loadNone').onclick = () => change(visible(), false)
   // users-over-time sketch of the stages, with a one-line summary
@@ -90,27 +101,35 @@ export function createLoadTest({invoke, targets, build, envName}) {
     el('p', `${dur} total · peak ${peak} user${peak === 1 ? '' : 's'}` + (n > 1 ? ` × ${n} requests = ${peak * n} users` : ''), 'empty-hint', box)
   }
   const usersNote = () => picked.size > 1 ? `Users are per request: ${picked.size} requests run in parallel, each with the users below.` : ''
-  function drawSetup() {
+  function drawTemplates() {
     const box = $('#loadTemplates'); box.replaceChildren()
     for (const [key, t] of Object.entries({...TEMPLATES, custom: {label: 'Custom'}})) {
       const b = el('button', t.label, '', box); b.type = 'button'; b.setAttribute('aria-pressed', key === template); if (key === template) b.classList.add('active')
       b.onclick = () => key === 'custom' ? (template = 'custom', drawSetup()) : pick(key)
     }
     $('#loadHint').textContent = TEMPLATES[template]?.hint ?? 'Edit the stages below: each stage moves the number of virtual users to its target over its duration.'
+  }
+  function drawScenarioSummary(){
     $('#loadStagesNote').textContent = usersNote()
+    const label=$('#loadStages .head span:nth-child(3)')
+    if(label)label.textContent='Users at end of stage'+(picked.size>1?' (per request)':'')
     drawRamp()
+  }
+  function drawSetup() {
+    drawTemplates()
     const rows = $('#loadStages'); rows.replaceChildren()
     if (stages.length) { const h = el('div', '', 'load-stage head', rows); el('span', '', '', h); el('span', 'Duration (seconds)', '', h); el('span', 'Users at end of stage' + (picked.size > 1 ? ' (per request)' : ''), '', h) }
     stages.forEach((s, i) => {
       const row = el('div', '', 'load-stage', rows)
       el('span', 'Stage ' + (i + 1), '', row)
       for (const [key, name, max] of [['seconds', 'Duration (s)', 3600], ['target', 'Target users', 1000]]) {
-        const input = el('input', '', '', row); input.type = 'number'; input.min = key === 'seconds' ? 1 : 0; input.max = max; input.value = s[key]; input.setAttribute('aria-label', `Stage ${i + 1} ${name}`)
-        input.oninput = () => { s[key] = input.value === '' ? NaN : +input.value; if (template !== 'custom' && TEMPLATES[template]) { template = 'custom'; drawSetup() } else drawRamp() }
+        const input = el('input', '', '', row); input.type = 'number'; input.min = key === 'seconds' ? 1 : 0; input.max = max; input.value = Number.isFinite(s[key]) ? s[key] : ''; input.setAttribute('aria-label', `Stage ${i + 1} ${name}`)
+        input.oninput = () => { s[key] = input.value === '' ? NaN : +input.value; if (template !== 'custom' && TEMPLATES[template]) { template = 'custom'; drawTemplates() } drawRamp() }
       }
       const x = el('button', '', 'icon-btn', row); x.type = 'button'; x.setAttribute('aria-label', 'Remove stage ' + (i + 1)); x.innerHTML = icon('x', 14); x.disabled = stages.length === 1
       x.onclick = () => { stages.splice(i, 1); template = 'custom'; drawSetup() }
     })
+    drawScenarioSummary()
   }
   $('#loadAddStage').onclick = () => { stages.push({seconds: 10, target: stages.at(-1)?.target ?? 10}); template = 'custom'; drawSetup() }
 
@@ -267,7 +286,7 @@ export function createLoadTest({invoke, targets, build, envName}) {
       if (runId) return
       try {
         if (!invoke) throw Error('Open rsman from its desktop executable.')
-        list = targets(); picked = new Set(list.length ? [0] : [])
+        list = targets(); picked = new Set(list.length ? [0] : []); targetPage=0; $('#loadFilter').value=''
         $('#loadEnv').textContent = 'Environment: ' + (envName() || 'none selected (variables like {{name}} will not resolve)')
         let note = list.length ? '' : 'No requests yet. Enter a URL in a request tab or save one first.'
         state({text: 'Checking for k6…'})

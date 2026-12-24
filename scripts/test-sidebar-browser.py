@@ -46,8 +46,9 @@ window.__TAURI__={core:{invoke:async (cmd,args)=>{
   if(args.op==='save'){snapshot=args.body;revision++;window.__lastSaved=JSON.parse(snapshot);return String(revision)}
   return '{}'
  }
- if(cmd==='send_request')return {text:'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{"ok":true}',base64:null,size:11};
- if(cmd==='k6_status')return {installed:false};
+ if(cmd==='send_request')return {text:'HTTP/1.1 200 OK\nContent-Type: application/json\n\n'+JSON.stringify({ok:true,items:Array.from({length:50},(_,i)=>({id:i,name:'Example '+i}))}),base64:null,size:1600};
+ if(cmd==='k6_status')return 'k6 (mock)';
+ if(cmd==='k6_run')throw Error('Browser test must not run real load tests');
  return ''
 }},event:{listen:async()=>()=>{}}};
 """
@@ -164,6 +165,139 @@ with sync_playwright() as p:
   assert page.locator('#historyView').is_visible()
   assert not page.locator('#collectionView').is_visible()
   assert rect(page,'#postman')['y']<640
+  # Review regressions: actual available space, not global viewport width.
+  page.locator('#apiRail').click()
+  page.set_viewport_size({'width':1100,'height':650})
+  page.locator('#resize').focus();page.keyboard.press('End')
+  page.wait_for_timeout(100)
+  assert page.locator('.editors').evaluate("(e)=>e.classList.contains('narrow')")
+  assert page.locator('#url').evaluate("(e)=>e.clientWidth-parseFloat(getComputedStyle(e).paddingLeft)-parseFloat(getComputedStyle(e).paddingRight)")>200
+  # Switching focus modes, then sending a mock request, gives the whole response pane to the result.
+  # Before any response, the unavailable Table tab is skipped.
+  page.locator('#paneLayout [data-layout=response]').click()
+  if page.locator('#response-tab-Table').is_hidden():
+    page.locator('#response-tab-Body').focus();page.keyboard.press('ArrowRight')
+    assert page.locator('#response-tab-Raw').evaluate('(e)=>e===document.activeElement')
+  page.locator('#paneLayout [data-layout=request]').click()
+  assert not page.locator('.response-pane').is_visible()
+  page.locator('#url').fill('https://example.test/mock')
+  page.locator('#send').click()
+  page.wait_for_function("document.querySelector('#responseStatus').textContent.includes('200')")
+  assert page.locator('.response-pane').is_visible()
+  assert not page.locator('.request-pane').is_visible()
+  page.locator('#findResponse').click()
+  assert page.locator('#responseFindInput').evaluate("(e)=>e.clientWidth-parseFloat(getComputedStyle(e).paddingLeft)-parseFloat(getComputedStyle(e).paddingRight)")>200
+  page.locator('#responseFindInput').fill('Example')
+  page.locator('#responseFindClose').click()
+  # The hidden Table tab must not trap keyboard navigation.
+  page.locator('#response-tab-Body').focus();page.keyboard.press('ArrowRight')
+  assert page.locator('#responseTabs [aria-selected=true]').count()==1
+  assert page.locator('#responseTabs [aria-selected=true]').evaluate('(e)=>e===document.activeElement')
+  # The real scroller is the pane region; both header rows stay fixed.
+  page.locator('#paneLayout [data-layout=auto]').click()
+  header_y=rect(page,'.top-bar')['y'];tabs_y=rect(page,'.tabs-bar')['y'];layout_y=rect(page,'.pane-layout-bar')['y']
+  page.locator('.panes').evaluate('(e)=>e.scrollTop=e.scrollHeight')
+  assert page.locator('.panes').evaluate('(e)=>e.scrollTop')>0
+  assert near(rect(page,'.top-bar')['y'],header_y) and near(rect(page,'.tabs-bar')['y'],tabs_y) and near(rect(page,'.pane-layout-bar')['y'],layout_y)
+  page.locator('.panes').evaluate('(e)=>e.scrollTop=0')
+  for width in [960,1100,1280,1440,1600]:
+    page.set_viewport_size({'width':width,'height':650 if width<=1100 else 840})
+    page.wait_for_timeout(80)
+    assert page.locator('#url').evaluate("(e)=>e.clientWidth-parseFloat(getComputedStyle(e).paddingLeft)-parseFloat(getComputedStyle(e).paddingRight)")>=200, width
+    assert page.evaluate("document.documentElement.scrollWidth===innerWidth"),width
+    assert page.locator('#requestTabs').evaluate('(e)=>e.scrollWidth>=e.clientWidth')
+    if screenshot_dir:page.screenshot(path=str(Path(screenshot_dir)/f'rsman-editor-{width}.png'))
+  # Wide comparison and split resizing should always retain usable pane width.
+  page.set_viewport_size({'width':1600,'height':840})
+  page.locator('#paneLayout [data-layout=auto]').click()
+  page.wait_for_timeout(100)
+  page.locator('#paneResize').focus()
+  for _ in range(7):page.keyboard.press('ArrowLeft')
+  assert rect(page,'.request-pane')['width']>=419
+  assert rect(page,'.response-pane')['width']>=419
+  page.locator('#compareToggle').click()
+  assert not page.locator('.request-pane').is_visible()
+  assert rect(page,'.response-pane')['width']>=419
+  assert rect(page,'.compare-pane')['width']>=419
+  if screenshot_dir:page.screenshot(path=str(Path(screenshot_dir)/'rsman-compare-1600.png'))
+  page.locator('#compareClose').click()
+  page.set_viewport_size({'width':1100,'height':650})
+  page.locator('#manage').click()
+  page.locator('#newEnvironment').click()
+  page.locator('#environmentName').fill('Test environment')
+  page.locator('#newVariable').click()
+  page.locator('#environmentRows input').first.fill('example')
+  page.locator('#environmentFilter').fill('example')
+  assert page.locator('#settings').evaluate("(e)=>e.classList.contains('compact')")
+  assert page.locator('#environmentFilter').evaluate("(e)=>e.clientWidth")>100
+  assert page.locator('#environmentRows input').first.evaluate('(e)=>e.clientWidth')>70
+  if screenshot_dir:page.screenshot(path=str(Path(screenshot_dir)/'rsman-environment-1100.png'))
+  page.locator('#back').click()
+  # Bounded list rendering, full search, all matching selections and continued focus.
+  page.locator('#loadRail').click()
+  page.locator('#loadTargetList .load-target').first.wait_for()
+  assert page.locator('#loadTargetList .load-target').count()==100
+  page.locator('#loadNext').click()
+  assert page.locator('#loadPageInfo').inner_text().startswith('101–200')
+  page.locator('#loadFilter').fill('special-target')
+  assert page.locator('#loadTargetList .load-target').count()==1
+  page.locator('#loadAll').click()
+  assert page.locator('#loadTargetList .load-target input').is_checked()
+  page.locator('#loadFilter').fill('')
+  assert page.locator('#loadTargetList .load-target').count()==100
+  page.locator('#loadFilter').fill('special-target')
+  assert page.locator('#loadTargetList .load-target input').is_checked()
+  page.locator('#loadNone').click()
+  assert not page.locator('#loadTargetList .load-target input').is_checked()
+  stage=page.get_by_label('Stage 1 Duration (s)',exact=True)
+  stage.focus();page.keyboard.press('Control+A');page.keyboard.type('125',delay=35)
+  assert stage.input_value()=='125'
+  assert stage.evaluate('(e)=>e===document.activeElement')
+  assert page.locator('#loadTemplates [aria-pressed=true]').inner_text()=='Custom'
+  target=page.get_by_label('Stage 1 Target users',exact=True)
+  target.focus();page.keyboard.press('Control+A');page.keyboard.type('42',delay=35)
+  assert target.input_value()=='42' and target.evaluate('(e)=>e===document.activeElement')
+  if screenshot_dir:page.screenshot(path=str(Path(screenshot_dir)/'rsman-load-1100.png'))
+  # Palette matches all requests without mounting them all.
+  page.locator('#apiRail').click()
+  page.keyboard.press('Meta+K')
+  assert page.locator('#searchResults .palette-entry').count()==100
+  page.keyboard.press('ArrowUp')
+  assert page.locator('#paletteNext').is_disabled()
+  page.keyboard.press('ArrowDown')
+  assert page.locator('#palettePrevious').is_disabled()
+  page.locator('#paletteNext').click()
+  assert page.locator('#palettePageInfo').inner_text().startswith('101–200')
+  page.locator('#searchInput').fill('Endpoint 7')
+  assert page.locator('#searchResults .palette-label').first.inner_text()=='Endpoint 7'
+  assert page.locator('#searchResults .palette-entry').count()==100
+  page.locator('#searchInput').fill('special-target')
+  assert page.locator('#searchResults .palette-entry').count()==1
+  page.keyboard.press('Enter')
+  page.wait_for_function("document.querySelector('#url').value.includes('special-target')")
+  # Save in a collapsed folder reveals its row, with folder context.
+  page.locator('#collapseCollections').click()
+  page.locator('#newRequest').click()
+  page.locator('#url').fill('https://example.test/new')
+  page.locator('#save').click()
+  page.locator('#itemName').fill('UI regression request')
+  page.locator('#parentCollection').select_option(label='Team workspace 75 / API group 2')
+  page.locator('#collectionForm button[type=submit]').click()
+  page.wait_for_function("document.querySelector('#tree .request-row[aria-current=true]')?.textContent.includes('UI regression request')")
+  assert page.locator('#collectionPath').inner_text()=='Team workspace 75 / API group 2'
+  # Restore position after a temporary search, and move selection with arrow keys.
+  page.locator('#expandCollections').click()
+  page.locator('#collectionScroll').evaluate('(e)=>e.scrollTop=1200')
+  original=page.locator('#collectionScroll').evaluate('(e)=>e.scrollTop')
+  page.locator('#collectionSearch').fill('NASA')
+  page.wait_for_function("document.querySelector('#collectionCount').textContent.includes('matched')")
+  page.locator('#clearCollectionSearch').click()
+  assert near(page.locator('#collectionScroll').evaluate('(e)=>e.scrollTop'),original)
+  page.locator('#collectionSearch').focus();page.keyboard.press('ArrowDown')
+  first=page.locator('#tree .collection-node > button').first.get_attribute('data-library-control')
+  page.keyboard.press('ArrowDown')
+  assert page.evaluate("document.activeElement.dataset.libraryControl")!=first
+  print('responsive editor/compare/env, paginated load targets and palette, stage editing, saved-request reveal, search position and keyboard regressions passed')
   assert not errors,errors
   print('browser checks passed; no page errors; large tree, search, reveal, rename, collapse, resize, reload, light/dark and fixed headers')
   browser.close()
