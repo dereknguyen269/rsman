@@ -4,7 +4,7 @@
   "version": "0.2.6",
   "identifier": "com.dereknguyen.rsman",
   "build": {
-    "frontendDist": "../ui"
+    "frontendDist": "../ui-dist"
   },
   "app": {
     "withGlobalTauri": true,
@@ -42,10 +42,11 @@
       "../ui/response.mjs": "ui/response.mjs",
       "../ui/exact-json.mjs": "ui/exact-json.mjs",
       "../ui/chain.mjs": "ui/chain.mjs",
-      "../ui/script-runtime.mjs": "ui/script-runtime.mjs",
       "../ui/multipart.mjs": "ui/multipart.mjs",
       "../ui/privacy.mjs": "ui/privacy.mjs",
-      "../ui/vault.mjs": "ui/vault.mjs"
+      "../ui/vault.mjs": "ui/vault.mjs",
+      "../ui/script-runtime.mjs.br": "ui/script-runtime.mjs.br",
+      "../ui/script-licenses.txt": "ui/script-licenses.txt"
     }
   }
 }

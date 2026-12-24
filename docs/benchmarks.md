@@ -36,3 +36,23 @@ These are compressed installer/archive sizes, not installed app size. They do no
 ## Desktop measurements to collect before claiming performance
 
 Use a clean install on each supported OS; report the exact release, machine, OS, and method. Distinguish compressed installer size, installed footprint, cold/warm startup and idle/peak memory (include WebView processes). Run comparable request workloads against the same loopback fixture. Do not compare a compressed DMG against another app's installed footprint.
+
+
+## Package optimization (v0.3 candidate)
+
+The desktop WebView still embeds the same audited QuickJS JavaScript engine. The separate CLI resource now stores a Brotli-compressed copy, decoded only when optional tests are enabled. The build stages minified UI assets for Tauri in `ui-dist/`; source files, fonts, icons and license notices are unchanged. The packaged Node CLI also uses the compressed runtime. No network download is needed.
+
+Local pre-packaging measurement at the same v0.3 source revision (2026-12-24):
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| Desktop UI asset input | 2,107,292 B | 2,025,506 B |
+| Separate CLI runtime resource | 872,081 B | 231,000 B |
+| Node CLI archive (npm pack) | 310,829 B | 265,872 B |
+| Node CLI unpacked package | 965,743 B | 325,609 B |
+
+The desktop asset input plus CLI-runtime change saves 719,430 bytes after adding the CLI license resource. Tauri compresses embedded assets and the DMG has its own compression, so this is **not** an installed app or DMG size measurement. The CLI archive/unpacked measurements are actual npm package sizes, not desktop sizes.
+
+The **Packaging size benchmark** workflow builds the unoptimized and optimized revisions on the same Apple Silicon runner and records logical installed app bytes, executable bytes, resource bytes and compressed DMG bytes. The measurements are available in the job log and `macos-size-comparison` artifact. For the v0.3 PR the baseline is commit `7078da8`; subsequent packaging PRs compare the base revision. No installed size claim should be made before that build finishes.
+
+To compare your own builds, run `npm ci`, `npm run build:script`, and `cargo tauri build --bundles dmg` in the desktop directory, then run `python3 scripts/measure-app-size.py desktop/target/release/bundle` from the repo root.

@@ -10,7 +10,7 @@
     "rsman": "node cli/rsman.mjs",
     "install:cli": "npm run build:script && npm install -g .",
     "pretest": "npm run build:script",
-    "test": "node --test test.mjs cli.test.mjs scripting.test.mjs production.test.mjs holidays.test.mjs collections-ui.test.mjs features-v03.test.mjs",
+    "test": "node --test test.mjs cli.test.mjs scripting.test.mjs production.test.mjs holidays.test.mjs collections-ui.test.mjs features-v03.test.mjs size.test.mjs",
     "prepack": "npm run build:script",
     "bench": "node scripts/benchmark.mjs"
   },
@@ -39,7 +39,7 @@
     "ui/response.mjs",
     "ui/exact-json.mjs",
     "ui/workspace.mjs",
-    "ui/script-runtime.mjs",
+    "ui/script-runtime.mjs.br",
     "ui/script-licenses.txt",
     "ui/multipart.mjs",
     "ui/privacy.mjs",

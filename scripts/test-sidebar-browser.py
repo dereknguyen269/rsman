@@ -4,6 +4,7 @@ Run from any directory after npm run build:script:
   python -m pip install playwright
   python -m playwright install chromium
   python scripts/test-sidebar-browser.py
+Set RSMAN_UI_DIR=ui-dist to test staged production assets.
 Set CHROMIUM_PATH for a custom Chromium executable, and RSMAN_SCREENSHOT_DIR
 to save light/dark screenshots. No real workspace or network requests are used.
 """
@@ -19,7 +20,7 @@ screenshot_dir=os.environ.get('RSMAN_SCREENSHOT_DIR')
 if screenshot_dir: Path(screenshot_dir).mkdir(parents=True,exist_ok=True)
 class Quiet(SimpleHTTPRequestHandler):
     def log_message(self,*args):pass
-server=ThreadingHTTPServer(('127.0.0.1',0),partial(Quiet,directory=str(root/'ui')))
+server=ThreadingHTTPServer(('127.0.0.1',0),partial(Quiet,directory=str(root/os.environ.get('RSMAN_UI_DIR','ui'))))
 Thread(target=server.serve_forever,daemon=True).start()
 base=f'http://127.0.0.1:{server.server_port}/'
 init=r"""
