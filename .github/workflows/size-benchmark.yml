@@ -1,0 +1,80 @@
+name: Packaging size benchmark
+on:
+  pull_request:
+    paths:
+      - 'desktop/tauri.conf.json'
+      - 'desktop/Cargo.toml'
+      - 'scripting/build.mjs'
+      - 'cli/rsman.mjs'
+      - 'scripts/measure-app-size.py'
+      - '.github/workflows/size-benchmark.yml'
+permissions:
+  contents: read
+concurrency:
+  group: size-benchmark-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  macos-size:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo install tauri-cli --version "^2" --locked
+      - name: Compare before and after on the same runner
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          APPLE_SIGNING_IDENTITY: '-'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # PR 8 introduced the features first, then optimized packaging.
+          # Compare with its exact pre-optimization commit; later PRs use base SHA.
+          if [[ "$PR_NUMBER" == 8 ]]; then
+            BASE_SHA=7078da8d54bccff83ee9bf2cfa662647a0c989e1
+          fi
+          baseline="$RUNNER_TEMP/rsman-size-baseline"
+          git worktree add --detach "$baseline" "$BASE_SHA"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/rsman-size-target"
+          mkdir -p "$GITHUB_WORKSPACE/size-reports"
+          measure="$GITHUB_WORKSPACE/scripts/measure-app-size.py"
+          (
+            cd "$baseline"
+            npm ci
+            npm run build:script
+            cd desktop
+            cargo tauri build --bundles app,dmg
+          )
+          python3 "$measure" "$CARGO_TARGET_DIR/release/bundle" | tee "$GITHUB_WORKSPACE/size-reports/before.json"
+          # Only clear the generated bundle; keep compiled dependencies for an equivalent build.
+          rm -rf "$CARGO_TARGET_DIR/release/bundle"
+          npm ci
+          npm run build:script
+          (cd desktop && cargo tauri build --bundles app,dmg)
+          python3 "$measure" "$CARGO_TARGET_DIR/release/bundle" | tee "$GITHUB_WORKSPACE/size-reports/after.json"
+          python3 - <<'PY'
+          import json,os,platform
+          from pathlib import Path
+          before=json.loads(Path('size-reports/before.json').read_text())
+          after=json.loads(Path('size-reports/after.json').read_text())
+          rows=['## macOS package size ('+platform.machine()+')','Logical installed bytes; compressed DMG is measured separately.','| Metric | Before (bytes) | After (bytes) | Saved |','| --- | ---: | ---: | ---: |']
+          for k in before:
+              delta=before[k]-after[k]
+              rows.append(f'| {k} | {before[k]:,} | {after[k]:,} | {delta:,} ({100*delta/before[k]:.2f}%) |')
+          summary='\n'.join(rows)+'\n'
+          print(summary)
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:f.write(summary)
+          Path('size-reports/comparison.md').write_text(summary)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-size-comparison
+          path: size-reports/
+          if-no-files-found: error

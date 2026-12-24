@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-import {readFileSync, realpathSync} from 'node:fs'
+import {readFileSync, realpathSync, existsSync} from 'node:fs'
 import {readFile, writeFile} from 'node:fs/promises'
 import {request as httpRequest} from 'node:http'
 import {request as httpsRequest} from 'node:https'
-import {createGunzip, createInflate, createBrotliDecompress} from 'node:zlib'
+import {createGunzip, createInflate, createBrotliDecompress, brotliDecompressSync} from 'node:zlib'
 import {resolve as localPath, join} from 'node:path'
 import {parseArgs} from 'node:util'
 import {fileURLToPath} from 'node:url'
@@ -14,6 +14,20 @@ import {readResponse} from '../ui/response.mjs'
 import {ChainVariables} from '../ui/chain.mjs'
 import {isVault,unlockVault} from '../ui/vault.mjs'
 import {redactUrl,secretValues,safeResponse,redactText} from '../ui/privacy.mjs'
+
+// Source checkouts contain the regular module. Desktop and npm packages carry
+// its Brotli-compressed, self-contained equivalent to avoid an uncompressed
+// duplicate of the embedded WebView runtime. No network or disk extraction.
+export async function loadScriptRunner(directory=new URL('../ui/',import.meta.url)){
+  const plain=new URL('script-runtime.mjs',directory)
+  if(existsSync(plain))return (await import(plain.href)).runJavaScript
+  const packed=await readFile(new URL('script-runtime.mjs.br',directory))
+  if(packed.length>1024*1024)throw Error('Bundled script runtime exceeds its size limit.')
+  const decoded=brotliDecompressSync(packed,{maxOutputLength:2*1024*1024})
+  // The generated file bundles its WASM and all imports, so a data URL works
+  // directly in Node, retaining the same QuickJS resource limits.
+  return (await import('data:text/javascript;base64,'+decoded.toString('base64'))).runJavaScript
+}
 
 const LIMIT = 16 * 1024 * 1024
 // Read the version from package.json when available (source, npm package, Tauri resources).
@@ -178,7 +192,7 @@ export async function run(args, output = console) {
     if (!object(variables)) throw Error('The environment file must contain an object.')
     environment = {...environment,...variables}
   }
-  const runScript = options['allow-scripts'] ? (await import('../ui/script-runtime.mjs')).runJavaScript : undefined
+  const runScript = options['allow-scripts'] ? await loadScriptRunner() : undefined
   const chains = new ChainVariables()
   const scope = options.env ?? ''
   const runs=[]

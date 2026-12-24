@@ -41,3 +41,55 @@ export function relink(items, draft, r = draft.r) {
     : {...a, expected: saved.assertions?.find(s => s.target === 'json' && s.path === a.path && s.operator === a.operator)?.expected ?? ''})
   return {source, r: kept}
 }
+
+// The local workspace keeps its legacy storage keys; projects use opaque IDs.
+// Never place a project path, environment value, or response in a storage key.
+export function scopedStorage(storage, id) {
+  const key = name => id === 'default' ? name : name + ':' + id
+  return {
+    getItem: name => storage.getItem(key(name)),
+    setItem: (name, value) => storage.setItem(key(name), value),
+    removeItem: name => storage.removeItem(key(name)),
+  }
+}
+const views = new Set(['Params','Headers','Auth','Body','Tests'])
+export function writeSession(storage, tabs, active, folders, environment) {
+  try {
+    const entries = tabs.map(t => {
+      const path = t.source && pathOf(folders, t.source)
+      const view = views.has(t.view) ? t.view : 'Params'
+      if(path && findByPath(folders,path) === t.source && fingerprint(t.r) === fingerprint(t.source.request)) {
+        // Saved clean tabs are references only; load the real current request.
+        return {path, saved:true, view}
+      }
+      const name = redactText(t.name, secretValues(t.r,environment))
+      return {name, view, r:safeRequest(t.r,environment,{draft:true}), ...(path && {path,base:base(t.source.request)})}
+    })
+    storage.setItem('rsman.session.v1',JSON.stringify({tabs:entries,active:Math.max(0,active)}))
+    return true
+  } catch { return false }
+}
+export function restoreSession(storage, folders, blank) {
+  let saved
+  try { saved=JSON.parse(storage.getItem('rsman.session.v1') ?? storage.getItem('rsman.drafts.v2') ?? storage.getItem('rsman.drafts')) }catch{}
+  const tabs=[]
+  let active=0
+  for (const [i,d] of (Array.isArray(saved?.tabs)?saved.tabs:[]).entries()) {
+    if(!d || typeof d!=='object')continue
+    const path=Array.isArray(d.path)&&d.path.length&&d.path.every(n=>typeof n==='string')?d.path:null
+    const view=views.has(d.view)?d.view:'Params'
+    let t
+    if(d.saved&&path) {
+      const source=findByPath(folders,path)
+      if(source?.request)t={name:source.name,r:structuredClone(source.request),source,view}
+    } else if(d.r&&typeof d.r==='object'&&!Array.isArray(d.r)){
+      try {
+        const r={...blank(),...safeRequest(d.r,{}, {draft:true})}
+        const linked=path&&relink(folders,{...d,path},r)
+        t=linked?{name:linked.source.name,...linked,view}:{name:String(d.name||'Untitled'),r,source:null,view}
+      }catch{}
+    }
+    if(t){if(i<=Number(saved.active??0))active=tabs.length;tabs.push(t)}
+  }
+  return {tabs, active}
+}

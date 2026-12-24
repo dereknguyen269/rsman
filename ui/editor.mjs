@@ -11,10 +11,12 @@ import {indexCollections,projectCollections,revealAncestors,readExpanded,saveExp
 import {formatJson,readReply,responseView as drawResponse,formatDuration} from './response.mjs'
 import {createCompare} from './compare.mjs'
 import {icon} from './icons.mjs'
-import {writeDrafts,relink,pathOf,fingerprint} from './drafts.mjs'
+import {writeSession,restoreSession,scopedStorage,fingerprint} from './drafts.mjs'
 import {createLoadTest} from './load-test.mjs'
+import {createCollectionRunner} from './collection-runner.mjs'
 import {blank,parse,sync,query,build,curl,substitutedJsonText} from './request.mjs'
 import {resolve,previewPostman,applyVariable} from "./workspace.mjs"
+import {openapi} from './openapi.mjs'
 const $=s=>document.querySelector(s),main=$('main'),url=$('#url'),dialog=$('#curlDialog'),box=$('#curlDialog textarea')
 for(const el of document.querySelectorAll('[data-icon]'))el.innerHTML=icon(el.dataset.icon,Number(el.dataset.iconSize)||16)
 function withIcon(el,name,size){
@@ -326,9 +328,11 @@ $('#apply').onclick=async()=>{
   }catch(err){$('dialog p').textContent=err.message}
 }
 const invoke=window.__TAURI__?.core.invoke
+let workspaceId='default',workspaceInfo=null,workspaceSwitching=false
+const workspaceStorage={getItem:key=>scopedStorage(localStorage,workspaceId).getItem(key),setItem:(key,value)=>scopedStorage(localStorage,workspaceId).setItem(key,value),removeItem:key=>scopedStorage(localStorage,workspaceId).removeItem(key)}
 function api(op,body=null,expectedRevision=null){
  if(!invoke)throw Error('Open rsman from its desktop executable.')
- return invoke('workspace',{op,body,expectedRevision})
+ return invoke('workspace',{op,body,expectedRevision,workspaceId})
 }
 function toast(message,kind='success',actionLabel,actionFn){
  const wrap=$('#toasts')
@@ -377,13 +381,14 @@ let scriptEnabled=false
 const scriptAccess={enabled:()=>scriptEnabled,set:value=>{scriptEnabled=value}}
 function effectiveEnvironment(scope=env.value){return chains.values(scope,envs[scope])}
 let draftsStored=true
-function saveDrafts(){ // unsaved tabs, including edited saved requests, survive a reload
- if(!ready)return
- const scratch=tabs.filter(t=>!t.source||isDirtyTab(t)).map(t=>t.source?{...t,tab:t,path:pathOf(folders,t.source)}:t)
+function saveDrafts(){
+ if(!ready||workspaceSwitching)return true
+ if(current)current.view=tab
  let stored=false
- try{stored=writeDrafts(localStorage,scratch,Math.max(0,scratch.findIndex(t=>(t.tab??t)===current)),effectiveEnvironment())}catch{}
- if(!stored&&draftsStored)toast('Unsaved tabs could not be stored and will be lost on reload. Save them to a collection.','error')
+ try{stored=writeSession(workspaceStorage,tabs,tabs.indexOf(current),folders,effectiveEnvironment())}catch{}
+ if(!stored&&draftsStored)toast('Session could not be stored. Save unsaved tabs to collections.','error')
  draftsStored=stored
+ return stored
 }
 function refreshFooter(){
  const footerEnv=$('#footerEnv'),footerState=$('#footerState')
@@ -529,7 +534,7 @@ function openSaved(item){
  else if(!existing)openTab(item.name,item.request,item)
 }
 const collectionSearch=$('#collectionSearch'),collectionScroll=$('#collectionScroll')
-const collectionStorage=(()=>{try{return localStorage}catch{return null}})()
+const collectionStorage=workspaceStorage
 const expandedCollections=readExpanded(collectionStorage),searchClosed=new Set()
 let collectionIndex,indexedFolders,lastCollectionQuery,searchTimer,visibleStart=0,visibleLimit=COLLECTION_PAGE
 const formatCollectionCount=n=>n.toLocaleString('en-US')
@@ -995,7 +1000,7 @@ function choices(value){
 }
 function selectEnvironment(value){
  env.value=Object.hasOwn(envs,value)?value:''
- try{localStorage.setItem('rsman.environment',env.value)}catch{}
+ try{workspaceStorage.setItem('rsman.environment',env.value)}catch{}
  refreshFooter()
 }
 env.onchange=()=>selectEnvironment(env.value)
@@ -1055,7 +1060,7 @@ async function saveEnv(next,selected=env.value||Object.keys(next)[0],announce=tr
 }
 const openEnvironmentEditor=createEnvironmentEditor({save:saveEnv,ask,toast,apply:(key,value)=>{const n=applyVariable(r,key,value);if(n)render();return n}})
 async function manageEnvironments(addVariable=false){
- if(!vaultSession&&Object.keys(vaultEnvelope??{}).length){try{await openVault(vaultEnvelope);choices(localStorage.getItem('rsman.environment')??'')}catch(e){toast(e.message??String(e),'error');return}}
+ if(!vaultSession&&Object.keys(vaultEnvelope??{}).length){try{await openVault(vaultEnvelope);choices(workspaceStorage.getItem('rsman.environment')??'')}catch(e){toast(e.message??String(e),'error');return}}
  if(!ready)throw Error('Wait for the workspace to load before editing environments.')
  showPage('envs')
  openEnvironmentEditor(envs,env.value,addVariable)
@@ -1113,15 +1118,23 @@ function invalidate(){
  confirmImport.disabled=true
  summary.textContent=''
 }
-function preview(text){
+async function preview(text){
  invalidate()
+ const ticket=revision
  try{
-   pending=previewPostman(text,folders,envs)
+   if(text.length>16*1024*1024)throw Error('Document exceeds 16 MiB.')
+   let doc
+   try{doc=JSON.parse(text.replace(/^\uFEFF/,''))}catch{
+     const {parseYaml}=await import('./yaml-runtime.mjs')
+     doc=parseYaml(text)
+   }
+   if(ticket!==revision)return
+   pending=doc?.openapi||doc?.swagger?openapi(doc,folders):previewPostman(text,folders,envs)
    const list=document.createElement('ul')
    for(const line of pending.summary.split('\n'))element(list,'li',line)
    summary.replaceChildren(list)
    confirmImport.disabled=false
- }catch(err){summary.textContent=err.message}
+ }catch(err){if(ticket===revision)summary.textContent=err.message}
 }
 handler('#postman',()=>{
  if(!ready)throw Error('Wait for the workspace to load before importing.')
@@ -1202,23 +1215,25 @@ function loadTargets(){
  }})(folders)
  return list
 }
-const loadTest=createLoadTest({invoke,targets:loadTargets,build:request=>build(resolve(structuredClone(request),effectiveEnvironment(),env.value)),envName:()=>env.value})
+const loadTest=createLoadTest({storage:workspaceStorage,invoke,targets:loadTargets,build:request=>build(resolve(structuredClone(request),effectiveEnvironment(),env.value)),envName:()=>env.value})
+const runner=createCollectionRunner({invoke,folders:()=>folders,environment:()=>effectiveEnvironment(),envName:()=>env.value,collectionOptions,toast,confirm:ask})
 // Pages share the main area with the request editor: '' = request editor, 'load', 'envs'
 let page=''
 function showPage(name){
  page=name
- $('#loadView').hidden=name!=='load';$('#settings').hidden=name!=='envs';$('.editors').hidden=!!name
+ $('#loadView').hidden=name!=='load';$('#runnerView').hidden=name!=='runner';$('#settings').hidden=name!=='envs';$('.editors').hidden=!!name
  syncRail()
 }
 const showLoad=on=>showPage(on?'load':'')
 function syncRail(){
  const history=!$('#historyView').hidden
- for(const [id,active] of [['#loadRail',page==='load'],['#manage',page==='envs'],['#apiRail',!page&&!history],['#logRail',!page&&history]]){
+ for(const [id,active] of [['#runnerRail',page==='runner'],['#loadRail',page==='load'],['#manage',page==='envs'],['#apiRail',!page&&!history],['#logRail',!page&&history]]){
    $(id).classList.toggle('current',active);$(id).setAttribute('aria-pressed',active)
  }
 }
 handler('#loadTest',()=>{showLoad(true);return loadTest.open()})
 handler('#loadRail',()=>{showLoad(true);return loadTest.open()})
+handler('#runnerRail',()=>{showPage('runner');runner.open()})
 handler('#cancelSend',async()=>{
  const t=current
  if(!t?.busy||!t.sendId)return
@@ -1431,7 +1446,7 @@ compare=createCompare({getTabs:()=>tabs,getCurrent:()=>current,nameOf:displayTab
 $('#responseOutput').addEventListener('table-change',()=>clearResponseSearch())
 tablistKeys($('#requestTabs'));tablistKeys($('#responseTabs'))
 main.addEventListener('rsman-state-change',scheduleStateRefresh)
-addEventListener('beforeunload',event=>{if(tabs.some(isDirtyTab)){event.preventDefault();event.returnValue=''}})
+addEventListener('beforeunload',event=>{if(!workspaceSwitching&&tabs.some(isDirtyTab)){event.preventDefault();event.returnValue=''}})
 const searchDialog=$('#searchDialog'),searchInput=$('#searchInput'),searchResults=$('#searchResults')
 const mac=/Mac|iPhone|iPad/.test(navigator.platform)
 const mod=mac?'⌘':'Ctrl+'
@@ -1453,6 +1468,8 @@ function paletteCommands(){
    run:()=>{selectEnvironment(name);$('#status').textContent=name?'Environment switched to '+name:'Environment cleared'}
  })))
  const commands=[
+   ['Switch workspace','',openWorkspaceManager],
+   ['Run collection','',()=>$('#runnerRail').click()],
    ['New request',mod+'T',()=>$('#newRequest').click()],
    ['Focus URL',mod+'L',focusUrl],
    ['Send request',mod+'↵',()=>$('#send').click()],
@@ -1605,11 +1622,12 @@ function setRequestShare(share,remember=true){
  paneResize.setAttribute('aria-valuemax',String(Math.floor(100-min)))
  paneResize.setAttribute('aria-valuenow',String(Math.round(value)))
 }
-function setPaneLayout(mode){
+function setPaneLayout(mode,remember=true){
  editorArea.dataset.layout=mode
+ if(remember)try{workspaceStorage.setItem('rsman.paneLayout',mode)}catch{}
  for(const b of $('#paneLayout').querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.dataset.layout===mode))
 }
-setPaneLayout('auto')
+setPaneLayout('auto',false)
 $('#paneLayout').onclick=event=>{const b=event.target.closest('[data-layout]');if(b)setPaneLayout(b.dataset.layout)}
 const layoutObserver=new ResizeObserver(entries=>{
  for(const {target,contentRect:{width}} of entries){
@@ -1651,7 +1669,7 @@ holidayEnabled.onchange=()=>{holidayEffects.setEnabled(holidayEnabled.checked);u
 holidayPreviewButton.onclick=()=>{if(holidayEffects.showPreview(holidayPreview.value))settings.close()}
 function openSettings(){$('#settingsTheme').value=themeMode;updateHolidaySettings();settings.showModal()}
 $('#settingsTheme').onchange=ev=>applyTheme(ev.target.value)
-$('#clearDrafts').onclick=()=>{try{localStorage.removeItem('rsman.drafts.v2');localStorage.removeItem('rsman.drafts')}catch{};toast('Saved drafts cleared. Open tabs stay until you close them.','info')}
+$('#clearDrafts').onclick=()=>{try{for(const key of ['rsman.session.v1','rsman.drafts.v2','rsman.drafts'])workspaceStorage.removeItem(key)}catch{};toast('Saved session cleared. Open tabs stay until you close them.','info')}
 $('#installCli').onclick=async()=>{try{const f=await window.__TAURI__.core.invoke('install_cli');$('#cliHint').textContent='Installed '+f+'. Make sure its folder is on your PATH.'}catch(e){toast('Install failed: '+(e.message??e),'error')}}
 $('#settingsClose').onclick=()=>settings.close()
 window.__TAURI__?.event?.listen('open-settings',openSettings)
@@ -1659,25 +1677,70 @@ $('#themeToggle').onclick=()=>cycleTheme()
 $('#panelToggle').onclick=()=>setSidebar(document.querySelector('.workspace').classList.contains('no-sidebar'))
 try{applyTheme(localStorage.getItem('rsman.theme')||'system')}catch{applyTheme('system')}
 try{setSidebar(localStorage.getItem('rsman.sidebar')!=='0')}catch{setSidebar(true)}
-{
- let saved=null
- try{saved=JSON.parse(localStorage.getItem('rsman.drafts.v2')??localStorage.getItem('rsman.drafts'))}catch{}
- try{localStorage.removeItem('rsman.drafts');localStorage.removeItem('rsman.loadRuns')}catch{}
- const drafts=saved?.tabs?.filter(d=>d?.r&&typeof d.r==='object')??[]
- if(drafts.length){for(const d of drafts){openTab(d.name||'Untitled',{...blank(),...safeRequest(d.r,{}, {draft:true})});tabs.at(-1).draft=d};activate(tabs[Math.min(saved.active||0,tabs.length-1)])}
- else openTab('Untitled')
+async function getWorkspaceInfo(){
+ const info=await invoke('workspace_info')
+ if(!info?.active||!Array.isArray(info.projects))throw Error('Invalid workspace registry')
+ workspaceInfo=info;workspaceId=info.active
+ try{const mode=workspaceStorage.getItem('rsman.paneLayout');if(['auto','request','response'].includes(mode))setPaneLayout(mode,false)}catch{}
+ const active=info.projects.find(p=>p.id===info.active)
+ $('#workspaceSwitch').textContent=(active?.name||'Workspace')+' ▾'
+ $('#workspaceSwitch').title=active?.root||'Switch project workspace'
+ expandedCollections.clear()
+ for(const key of readExpanded(workspaceStorage))expandedCollections.add(key)
+ return info
 }
-try{
- await loadCollections()
- for(const t of tabs){
-   const linked=t.draft&&relink(folders,t.draft,t.r)
-   delete t.draft
-   if(linked){Object.assign(t,{source:linked.source,name:linked.source.name,r:linked.r});if(t===current){r=t.r;render()}}
+const workspaceDialog=$('#workspaceDialog')
+async function openWorkspaceManager(){
+ if(!workspaceInfo){toast('Wait for the workspace to load.','info');return}
+ $('#workspaceProblem').textContent=''
+ workspaceDialog.showModal()
+ try{await drawWorkspaces()}catch(e){$('#workspaceProblem').textContent=e.message??String(e)}
+}
+async function drawWorkspaces(){
+ const info=await invoke('workspace_info')
+ const list=$('#workspaceList');list.replaceChildren()
+ for(const p of info.projects){
+   const b=button(list,'',()=>switchWorkspace('workspace_select',{id:p.id}))
+   b.className='workspace-option'
+   b.setAttribute('aria-current',String(info.active===p.id))
+   b.disabled=info.active===p.id
+   element(b,'strong',p.name+(info.active===p.id?' (current)':''))
+   element(b,'small',p.root)
  }
+}
+async function switchWorkspace(command,args={}){
+ if(workspaceSwitching)return
+ const controls=[...workspaceDialog.querySelectorAll('button')].filter(b=>!b.disabled)
+ $('#workspaceProblem').textContent=''
+ try{
+   if(tabs.some(t=>t.busy)||loadTest.busy()||runner.busy())throw Error('Wait for running requests or load tests before switching.')
+   await queue
+   if(tabs.some(isDirtyTab)&&!await ask('Safe drafts are restored when you return. Unsaved raw bodies, scripts, selected files and sensitive fields are not stored. Save those changes first if needed.',undefined,{title:'Switch workspace?',confirmLabel:'Switch workspace'}))return
+   if(!saveDrafts())throw Error('Cannot save session. Save your tabs before switching.')
+   workspaceSwitching=true
+   controls.forEach(b=>b.disabled=true)
+   const info=await invoke(command,args)
+   if(info&&info.active!==workspaceId){location.reload();return}
+   workspaceSwitching=false
+ }catch(e){workspaceSwitching=false;$('#workspaceProblem').textContent=e.message??String(e)}
+ finally{if(!workspaceSwitching)controls.forEach(b=>b.disabled=false)}
+}
+handler('#workspaceSwitch',openWorkspaceManager)
+$('#workspacePick').onclick=()=>switchWorkspace('workspace_pick')
+$('#workspaceClose').onclick=()=>workspaceDialog.close()
+workspaceDialog.oncancel=event=>{if(workspaceSwitching)event.preventDefault()}
+try{
+ await getWorkspaceInfo()
+ await loadCollections()
+ const restored=restoreSession(workspaceStorage,folders,blank)
+ tabs.push(...restored.tabs)
+ if(tabs.length)activate(tabs[Math.min(restored.active,tabs.length-1)])
+ else openTab('Untitled')
  const prefs=JSON.parse(await api('local'))
  vaultEnvelope=prefs
  if(Object.keys(prefs).length){try{await openVault(prefs)}catch(e){toast(e.message??String(e),'error')}}
  let selected=''
- try{selected=localStorage.getItem('rsman.environment')??''}catch{}
- if(vaultSession||!Object.keys(prefs).length)choices(selected);else env.replaceChildren(new Option('Vault locked',''));drawTree();ready=true;saveDrafts()
-}catch(e){$('#error').textContent='Cannot open workspace. '+(e.message??String(e))}
+ try{selected=workspaceStorage.getItem('rsman.environment')??''}catch{}
+ if(vaultSession||!Object.keys(prefs).length)choices(selected);else env.replaceChildren(new Option('Vault locked',''))
+ drawTree();ready=true;saveDrafts()
+}catch(e){$('#error').textContent='Cannot open workspace. '+(e.message??String(e));if(!tabs.length)openTab('Untitled')}

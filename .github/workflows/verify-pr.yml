@@ -1,0 +1,47 @@
+name: PR verification
+on:
+  pull_request:
+    paths:
+      - 'desktop/**'
+      - 'ui/**'
+      - 'scripts/**'
+      - 'scripting/**'
+      - 'package*.json'
+      - '*.test.mjs'
+      - '.github/workflows/verify-pr.yml'
+permissions:
+  contents: read
+concurrency:
+  group: verify-pr-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright
+      - run: python -m playwright install --with-deps chromium
+      - run: python scripts/test-sidebar-browser.py
+        env:
+          RSMAN_UI_DIR: ui-dist
+  native:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - run: npm run build:script
+      - run: cargo test --manifest-path desktop/Cargo.toml --locked

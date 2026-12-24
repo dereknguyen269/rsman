@@ -12,13 +12,14 @@ function el(tag, text = '', cls = '', parent) {
   parent?.append(e)
   return e
 }
-const loadRuns = () => { try { return JSON.parse(localStorage.getItem(KEY)) ?? [] } catch { return [] } }
-const saveRuns = runs => { try { localStorage.setItem(KEY, JSON.stringify(runs.slice(0, MAX_RUNS))) } catch {} }
 const number = input => input.value.trim() === '' ? null : +input.value
 
 // invoke: Tauri invoke; targets(): [{name,meta,request}] that can be picked (first one is preselected);
 // build(request): resolved {method,url,headers,body}. History keeps only unresolved name/method/url, so no secrets.
-export function createLoadTest({invoke, targets, build, envName}) {
+export function createLoadTest({invoke, targets, build, envName, storage=localStorage}) {
+const loadRuns = () => { try { return JSON.parse(storage.getItem(KEY)) ?? [] } catch { return [] } }
+const saveRuns = runs => { try { storage.setItem(KEY, JSON.stringify(runs.slice(0, MAX_RUNS))) } catch {} }
+
   const view = $('#loadView'), status = $('#loadStatus'), result = $('#loadResult'), running = $('#loadRunning'), runningDetail = $('#loadRunningDetail')
   let list = [], picked = new Set([0]), template = 'load', stages = structuredClone(TEMPLATES.load.stages), runId = null
 
@@ -281,6 +282,7 @@ export function createLoadTest({invoke, targets, build, envName}) {
   }
 
   return {
+    busy:()=>!!runId,
     // Called whenever the page is shown; a run in progress keeps its own state
     async open() {
       if (runId) return
