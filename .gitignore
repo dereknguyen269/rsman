@@ -13,3 +13,5 @@
 /rsman-*.tgz
 /ui/code-editor.mjs
 /ui/editor-licenses.txt
+/ui/yaml-runtime.mjs
+/ui/yaml-licenses.txt

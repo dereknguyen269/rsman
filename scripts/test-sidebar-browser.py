@@ -38,15 +38,22 @@ const folders=[
  ...Array.from({length:75},(_,i)=>({name:'Team workspace '+String(i+1).padStart(2,'0'),items:Array.from({length:2},(_,j)=>({name:'API group '+(j+1),items:Array.from({length:85},(_,k)=>req('Endpoint '+(k+1),'https://example.test/team/'+i+'/'+j+'/'+k))}))})),
  {name:'Production (demo)',items:[{name:'Diagnostics',items:[req('Special target 12750','https://example.test/special-target','POST')]}]}
 ];
-let snapshot=JSON.stringify(folders),revision=1;
+const active=()=>sessionStorage.getItem('mock.workspace')||'default';
+const info=()=>({active:active(),projects:[{id:'default',name:'Local workspace',root:'/mock/.pmlite'},{id:'project-b',name:'Project B',root:'/mock/project-b/.pmlite'}]});
+let snapshot=active()==='default'?JSON.stringify(folders):sessionStorage.getItem('mock.projectB')||JSON.stringify([{name:'Project B APIs',items:[req('First','https://example.test/first'),req('Second','https://example.test/second')]}]),revision=1;
+window.__sent=[];
 window.__TAURI__={core:{invoke:async (cmd,args)=>{
+ if(cmd==='workspace_info')return info();
+ if(cmd==='workspace_select'||cmd==='workspace_pick'){sessionStorage.setItem('mock.workspace',cmd==='workspace_pick'?'project-b':args.id);return info();}
  if(cmd==='workspace'){
+  if(args.workspaceId!==active())throw Error('wrong workspace');
   if(args.op==='load')return JSON.stringify({content:snapshot,revision:String(revision)});
   if(args.op==='local')return '{}';
-  if(args.op==='save'){snapshot=args.body;revision++;window.__lastSaved=JSON.parse(snapshot);return String(revision)}
+  if(args.op==='save'){snapshot=args.body;revision++;window.__lastSaved=JSON.parse(snapshot);if(active()==='project-b')sessionStorage.setItem('mock.projectB',snapshot);return String(revision)}
   return '{}'
  }
- if(cmd==='send_request')return {text:'HTTP/1.1 200 OK\nContent-Type: application/json\n\n'+JSON.stringify({ok:true,items:Array.from({length:50},(_,i)=>({id:i,name:'Example '+i}))}),base64:null,size:1600};
+ if(cmd==='save_response'){window.__report=JSON.parse(args.content);return '/mock/report.json'}
+ if(cmd==='send_request'){window.__sent.push(args.request.url);return {text:'HTTP/1.1 200 OK\nContent-Type: application/json\n\n'+JSON.stringify({ok:true,items:Array.from({length:50},(_,i)=>({id:i,name:'Example '+i}))}),base64:null,size:1600};}
  if(cmd==='k6_status')return 'k6 (mock)';
  if(cmd==='k6_run')throw Error('Browser test must not run real load tests');
  return ''
@@ -298,6 +305,79 @@ with sync_playwright() as p:
   page.keyboard.press('ArrowDown')
   assert page.evaluate("document.activeElement.dataset.libraryControl")!=first
   print('responsive editor/compare/env, paginated load targets and palette, stage editing, saved-request reveal, search position and keyboard regressions passed')
+  # v0.3 workspace/session: isolate saved tabs and restore them across project switches.
+  page.set_viewport_size({'width':1440,'height':840})
+  page.locator('#collectionSearch').fill('NASA')
+  page.wait_for_function("document.querySelector('#collectionCount').textContent.includes('1 request')")
+  page.locator('#tree .request-node .request-row').click()
+  page.locator('#workspaceSwitch').click()
+  page.locator('#workspacePick').click()
+  if page.locator('#confirmDialog').is_visible():page.locator('#confirmOk').click()
+  page.wait_for_function("document.querySelector('#workspaceSwitch').textContent.includes('Project B')")
+  page.wait_for_function("document.querySelector('#collectionCount').textContent.includes('2 requests')")
+  assert page.locator('#tabs .open-tab').count()==1
+  assert page.locator('#url').input_value()==''
+  page.locator('#collectionSearch').fill('First')
+  page.wait_for_function("document.querySelector('#tree .request-node .request-row')!==null")
+  page.locator('#tree .request-node .request-row').click()
+  assert page.locator('#url').input_value()=='https://example.test/first'
+  # OpenAPI: local YAML preview + generated requests; no network traffic.
+  page.locator('#postman').click()
+  page.locator('#pasted').fill("""openapi: 3.0.3
+info:
+  title: Demo specification
+servers:
+  - url: https://example.test
+paths:
+  /health:
+    get:
+      summary: Health check
+      tags: [Status]
+  /items:
+    post:
+      summary: New item
+      tags: [Items]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                qty:
+                  type: integer
+""")
+  page.locator('#preview').click()
+  page.wait_for_function("!document.querySelector('#confirmImport').disabled")
+  assert '2 requests' in page.locator('#summary').inner_text()
+  page.locator('#confirmImport').click()
+  page.wait_for_function("window.__lastSaved?.at(-1)?.name==='Demo specification'")
+  assert page.evaluate("window.__sent.length")==0
+  # Collection runner: mock transport, ordered requests and redacted report.
+  page.locator('#runnerRail').click()
+  page.locator('#runnerCollection').select_option(label='Project B APIs')
+  assert page.locator('#runnerCount').inner_text().startswith('2 requests')
+  page.locator('#runnerRun').click()
+  page.locator('#confirmOk').click()
+  page.wait_for_function("document.querySelector('#runnerStatus').textContent.startsWith('Passed')")
+  assert page.evaluate("window.__sent")==['https://example.test/first','https://example.test/second']
+  assert page.locator('#runnerResults .runner-result').count()==2
+  page.locator('#runnerExport').click()
+  page.wait_for_function("window.__report?.runs?.length===2")
+  assert page.evaluate("window.__report.ok")
+  # Return to original project and restore the active NASA tab.
+  page.locator('#workspaceSwitch').click()
+  page.locator('#workspaceList button').filter(has_text='Local workspace').click()
+  page.wait_for_function("document.querySelector('#workspaceSwitch').textContent.includes('Local workspace')")
+  page.wait_for_function("document.querySelector('#url').value.includes('/nasa')")
+  assert page.locator('#collectionCount').inner_text().startswith('235 collections')
+  # Switch back and clean saved project tab and imported collection survive.
+  page.locator('#workspaceSwitch').click()
+  page.locator('#workspaceList button').filter(has_text='Project B').click()
+  if page.locator('#confirmDialog').is_visible():page.locator('#confirmOk').click()
+  page.wait_for_function("document.querySelector('#workspaceSwitch').textContent.includes('Project B')")
+  page.wait_for_function("document.querySelector('#url').value.includes('/first')")
+  page.wait_for_function("document.querySelector('#collectionCount').textContent.includes('4 requests')")
+  print('workspace switching, session restore, YAML import and sequential runner passed')
   assert not errors,errors
   print('browser checks passed; no page errors; large tree, search, reveal, rename, collapse, resize, reload, light/dark and fixed headers')
   browser.close()

@@ -837,3 +837,28 @@ html,body { height:100%; overflow:hidden; }
 .result-pager button { min-height:26px; font-size:11px; padding:0 9px; }
 .collection-context { display:flex; flex-direction:column; gap:2px; padding:2px 0 5px; font-size:10px; color:var(--muted); }
 #collectionPath { display:block; min-width:0; text-align:left; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-height:23px; padding:2px 7px; font-size:11px; background:var(--surface); }
+
+/* Workspace switcher uses native project-folder selection. */
+.top-bar .workspace-name { pointer-events:auto; max-width:190px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left; padding:0 8px; }
+.workspace-list { display:grid; gap:6px; max-height:44vh; overflow:auto; }
+.workspace-option { display:flex; flex-direction:column; align-items:flex-start; gap:4px; padding:8px 10px; min-width:0; text-align:left; }
+.workspace-option small { max-width:100%; color:var(--muted); overflow-wrap:anywhere; white-space:normal; }
+.workspace-option[aria-current=true] { opacity:1; color:var(--link); background:var(--selected); }
+#workspaceProblem:not(:empty) { color:var(--red); }
+
+.runner-view { min-width:0;min-height:0;overflow:auto;padding:16px 20px; }
+.runner-header h2 { margin:0 0 5px; }
+.runner-header p,.runner-controls p { color:var(--muted); }
+.runner-controls { display:grid;gap:10px;max-width:780px;padding:14px;border:1px solid var(--border);border-radius:var(--radius);background:var(--panel); }
+.runner-controls > label:first-child { display:grid;gap:5px; }
+.runner-controls label { color:var(--muted); }
+.runner-controls label input { width:auto;height:auto;accent-color:var(--accent); }
+.runner-controls select { min-width:0;width:100%; }
+.runner-actions { display:flex;flex-wrap:wrap;gap:8px; }
+#runnerProgress { width:100%;max-width:780px;margin-top:12px; }
+#runnerResults { display:grid;gap:4px;margin-bottom:8px; }
+.runner-result { display:flex;gap:10px;padding:10px;border:1px solid var(--border-subtle);border-radius:var(--radius);background:var(--surface);align-items:flex-start; }
+.runner-result > strong { flex:none; }
+.runner-result .success { color:var(--green); }.runner-result .failure { color:var(--red); }
+.runner-result-info { display:grid;gap:4px;min-width:0;overflow-wrap:anywhere; }
+.runner-result-info small { color:var(--muted); }

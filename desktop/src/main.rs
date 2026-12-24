@@ -18,6 +18,9 @@ use tauri::{menu::{AboutMetadata, Menu, MenuItem, MenuItemKind, PredefinedMenuIt
 use tauri_plugin_dialog::DialogExt;
 use tempfile::NamedTempFile;
 
+mod workspaces;
+use workspaces::{Registry, Info};
+
 const LIMIT: usize = 16 * 1024 * 1024;
 
 struct Workspace {
@@ -26,7 +29,7 @@ struct Workspace {
 }
 
 struct App {
-    workspace: Workspace,
+    workspace: Mutex<Registry>,
     client: Client,
     inflight: Mutex<HashMap<String, Arc<Notify>>>,
 }
@@ -210,10 +213,38 @@ impl Workspace {
 async fn workspace(
     state: State<'_, App>,
     op: String,
+    workspace_id: String,
     body: Option<String>,
     expected_revision: Option<String>,
 ) -> Result<String, String> {
-    state.workspace.access(&op, body.as_deref(), expected_revision.as_deref())
+    state.workspace.lock().map_err(message)?.access(&workspace_id, &op, body.as_deref(), expected_revision.as_deref())
+}
+
+
+#[tauri::command]
+fn workspace_info(state: State<'_, App>) -> Result<Info, String> {
+    Ok(state.workspace.lock().map_err(message)?.info())
+}
+
+#[tauri::command]
+async fn workspace_select(state: State<'_, App>, id: String) -> Result<Info, String> {
+    if !state.inflight.lock().map_err(message)?.is_empty() {
+        return Err("Wait for running requests or load tests before switching workspaces".into());
+    }
+    state.workspace.lock().map_err(message)?.select(&id)
+}
+
+#[tauri::command]
+async fn workspace_pick(app: tauri::AppHandle, state: State<'_, App>) -> Result<Option<Info>, String> {
+    if !state.inflight.lock().map_err(message)?.is_empty() {
+        return Err("Wait for running requests or load tests before switching workspaces".into());
+    }
+    let Some(path) = app.dialog().file().blocking_pick_folder() else { return Ok(None) };
+    let path = path.into_path().map_err(message)?;
+    if !state.inflight.lock().map_err(message)?.is_empty() {
+        return Err("Wait for running requests or load tests before switching workspaces".into());
+    }
+    state.workspace.lock().map_err(message)?.add(&path).map(Some)
 }
 
 #[tauri::command]
@@ -429,19 +460,17 @@ fn main() {
             }
         })
         .setup(|app| {
-            let workspace = match std::env::args_os().nth(1) {
-                Some(directory) => fs::canonicalize(directory)?.join(".pmlite"),
-                None => app.path().app_data_dir()?.join(".pmlite"),
-            };
+            let workspace = Registry::open(&app.path().app_data_dir()?, std::env::args_os().nth(1).map(PathBuf::from))
+                .map_err(io::Error::other)?;
             let client = Client::builder()
                 .default_headers(default_headers())
                 .timeout(Duration::from_secs(60))
                 .redirect(reqwest::redirect::Policy::none())
                 .build()?;
-            app.manage(App { workspace: Workspace { root: workspace, lock: Mutex::new(()) }, client, inflight: Mutex::new(HashMap::new()) });
+            app.manage(App { workspace: Mutex::new(workspace), client, inflight: Mutex::new(HashMap::new()) });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![workspace, send_request, cancel_request, save_response, k6_status, k6_install, k6_run, install_cli])
+        .invoke_handler(tauri::generate_handler![workspace, workspace_info, workspace_select, workspace_pick, send_request, cancel_request, save_response, k6_status, k6_install, k6_run, install_cli])
         .run(tauri::generate_context!())
         .expect("Failed to run rsman");
 }

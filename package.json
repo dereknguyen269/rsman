@@ -10,7 +10,7 @@
     "rsman": "node cli/rsman.mjs",
     "install:cli": "npm run build:script && npm install -g .",
     "pretest": "npm run build:script",
-    "test": "node --test test.mjs cli.test.mjs scripting.test.mjs production.test.mjs holidays.test.mjs collections-ui.test.mjs",
+    "test": "node --test test.mjs cli.test.mjs scripting.test.mjs production.test.mjs holidays.test.mjs collections-ui.test.mjs features-v03.test.mjs",
     "prepack": "npm run build:script",
     "bench": "node scripts/benchmark.mjs"
   },
@@ -24,7 +24,8 @@
     "@lezer/highlight": "1.2.5",
     "codemirror": "6.0.2",
     "esbuild": "0.27.3",
-    "quickjs-emscripten-core": "0.32.0"
+    "quickjs-emscripten-core": "0.32.0",
+    "yaml": "2.9.1"
   },
   "version": "0.2.6",
   "bin": {

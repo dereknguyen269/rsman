@@ -29,3 +29,7 @@ const editorModules = new Set(Object.keys(editor.metafile.inputs).flatMap(input=
 const editorNotices = await Promise.all([...editorModules].sort().map(async name=>
   name+'\n'+await readFile('node_modules/'+name+'/LICENSE','utf8')))
 await writeFile('ui/editor-licenses.txt',editorNotices.join('\n\n'))
+
+// YAML is parsed locally for OpenAPI import; the parser never resolves remote refs.
+await build({entryPoints:['scripting/yaml.mjs'],bundle:true,platform:'browser',format:'esm',minify:true,outfile:'ui/yaml-runtime.mjs'})
+await writeFile('ui/yaml-licenses.txt','yaml\n'+await readFile('node_modules/yaml/LICENSE','utf8'))

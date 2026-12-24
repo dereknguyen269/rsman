@@ -35,7 +35,7 @@
       <circle cx="10" cy="25" r="1.8" fill="#f4d670"/><circle cx="23" cy="28" r="1.8" fill="#fff2d1"/>
       <path d="m16 0 1.5 3.9 4.1.2-3.2 2.6 1.1 4-3.5-2.3-3.5 2.3 1.1-4-3.2-2.6 4.1-.2Z" fill="#ffc94e" stroke="#b98224" stroke-width=".6"/>
     </svg>
-  </div><span class="workspace-name" title="Requests are saved in this local workspace">Local workspace</span>
+  </div><button id="workspaceSwitch" class="workspace-name quiet" title="Switch project workspace" aria-label="Switch workspace">Local workspace ▾</button>
   <span id="holidayBadge" class="holiday-badge" hidden><span id="holidayLabel"></span></span>
   <button id="search" class="search-button"><span data-icon="search"></span>Command palette <kbd data-shortcut="K">⌘K</kbd></button>
   <label class="environment"><span>Environment</span> <select id="env" aria-label="Environment"><option value="">No environment</option></select></label>
@@ -46,6 +46,7 @@
   <nav class="rail" aria-label="Workspace">
     <button id="apiRail" class="current" aria-pressed="true"><span data-icon="globe" data-icon-size="18"></span>API</button>
     <button id="manage" aria-pressed="false" aria-label="Manage environments" title="Manage environments"><span data-icon="sliders" data-icon-size="18"></span>Envs</button>
+    <button id="runnerRail" aria-pressed="false" title="Collection runner"><span data-icon="send" data-icon-size="18"></span>Run</button>
     <button id="loadRail" aria-pressed="false"><span data-icon="zap" data-icon-size="18"></span>Load</button>
     <button id="logRail" aria-pressed="false"><span data-icon="history" data-icon-size="18"></span>History</button>
     <button id="panelToggle" aria-pressed="true" title="Toggle sidebar (⌘B)"><span data-icon="panel" data-icon-size="18"></span>Sidebar</button>
@@ -82,7 +83,7 @@
       <div class="sidebar-label history-header" title="History is kept in memory for this session only and is lost on reload">History (this session)</div>
       <div id="recent"><p class="empty">Send a request to start your history. It is kept for this session only.</p></div>
     </div>
-    <button id="postman" class="import-postman with-icon"><span data-icon="download"></span>Import from Postman</button>
+    <button id="postman" class="import-postman with-icon"><span data-icon="download"></span>Import collection</button>
     <div id="resize" role="separator" aria-label="Collection sidebar width" aria-orientation="vertical" tabindex="0" aria-valuemin="160" aria-valuemax="520" aria-valuenow="280"></div>
   </aside>
   <div class="editors">
@@ -204,6 +205,20 @@
     <details id="loadHistory" open hidden><summary>History</summary><div id="loadRuns"></div><button id="loadClear" type="button">Clear history</button></details>
   </div>
 </section>
+<section id="runnerView" class="runner-view" aria-labelledby="runnerTitle" hidden>
+  <div class="runner-header"><h2 id="runnerTitle">Collection runner</h2><p>Run saved requests sequentially, evaluate tests and use captured variables in subsequent requests.</p></div>
+  <div class="runner-controls">
+    <label>Collection <select id="runnerCollection" aria-label="Collection to run"></select></label>
+    <span id="runnerCount"></span>
+    <label><input id="runnerStopOnFailure" type="checkbox"> Stop on first failure</label>
+    <label><input id="runnerScripts" type="checkbox"> Allow JavaScript tests for this run</label>
+    <div class="runner-actions"><button id="runnerRun" class="primary" type="button">Run collection</button><button id="runnerCancel" type="button" hidden>Stop</button><button id="runnerExport" type="button" disabled>Export JSON report</button></div>
+    <p class="empty-hint">Only run APIs you are authorized to call. Captures are temporary and reports contain test names and outcomes, not responses or values.</p>
+  </div>
+  <progress id="runnerProgress" value="0" max="1"></progress><p id="runnerStatus" role="status">Ready</p>
+  <div id="runnerResults" aria-label="Run results"></div>
+  <div class="result-pager"><span id="runnerPageInfo" role="status"></span><button id="runnerPrevious" type="button">Previous</button><button id="runnerNext" type="button">Next</button></div>
+</section>
 <section id="settings" class="env-view" aria-labelledby="environmentTitle" hidden>
   <header class="env-header"><div><h2 id="environmentTitle">Environments</h2><p class="env-note">Use <code>{{name}}</code> in requests. Values are encrypted locally with your vault passphrase.</p></div><div class="env-save"><button id="back" type="button" title="Throw away unsaved changes">Discard changes</button><button id="commit" class="primary" type="button">Save environments</button></div></header>
   <div class="env-manager">
@@ -243,12 +258,13 @@
   <div class="result-pager"><span id="palettePageInfo" role="status"></span><button id="palettePrevious" type="button">Previous</button><button id="paletteNext" type="button">Next</button></div>
   <div class="dialog-actions"><button id="closeSearch">Close <kbd>Esc</kbd></button></div>
 </dialog>
+<dialog id="workspaceDialog" aria-labelledby="workspaceTitle"><h2 id="workspaceTitle">Workspaces</h2><p>Open a project folder to use its local .pmlite collections and encrypted environments. Each project keeps its own tabs.</p><div id="workspaceList" class="workspace-list"></div><p id="workspaceProblem" role="alert"></p><div class="dialog-actions"><button id="workspacePick" class="primary" type="button">Open folder…</button><button id="workspaceClose" type="button">Close</button></div></dialog>
 <dialog id="settingsDialog" aria-label="Settings"><h2>Settings</h2>
   <label class="setting-row">Theme <select id="settingsTheme"><option value="system">System</option><option value="dark">Dark</option><option value="light">Light</option></select></label>
   <label class="setting-row">Holiday effects <input id="holidayEnabled" type="checkbox" checked aria-describedby="holidayHint"></label>
   <p class="empty-hint" id="holidayHint">Optional festive decorations and a short animation in the title bar on selected holidays. Follows your system’s reduced motion setting.</p>
   <div class="setting-row holiday-preview-row"><label for="holidayPreview">Preview</label><select id="holidayPreview"></select><button id="holidayPreviewButton" type="button">Show</button></div>
-  <div class="setting-row">Saved drafts <button id="clearDrafts" type="button">Clear drafts</button></div>
+  <div class="setting-row">Saved session <button id="clearDrafts" type="button">Clear drafts</button></div>
   <div class="setting-row">Command line <button id="installCli" type="button">Install rsman-run</button></div>
   <p class="empty-hint" id="cliHint">Adds the rsman-run command for CI and scripts. Needs Node.js 22+.</p>
   <p class="empty-hint">Drafts reopen with recognized credentials redacted. Raw bodies, responses, scripts and selected file contents are not persisted.</p>
@@ -262,11 +278,11 @@
 </form></dialog>
 <dialog id="curlDialog" aria-label="cURL"><h2>cURL · Bash</h2><textarea aria-label="cURL command"></textarea><p role=alert></p><div class="dialog-actions"><button id=cancel>Close</button><button id=apply class=primary>Import</button></div></dialog>
 <dialog id=importer aria-labelledby=importTitle>
-<h2 id=importTitle>Import from Postman</h2>
-<p>Choose a Collection v2.1 or Environment export, or paste its JSON below.</p>
-<button type=button id=importDrop class=dropzone aria-label="Choose a Postman JSON file, or drop one here"><span data-icon="download"></span><strong id=dropTitle>Choose a file or drop it here</strong><small>Postman Collection v2.1 or Environment · .json</small></button>
-<input type=file accept=".json,application/json" id=file hidden aria-label="Postman export">
-<textarea id=pasted placeholder="…or paste Postman JSON here" aria-label="Paste Postman JSON"></textarea>
+<h2 id=importTitle>Import collection</h2>
+<p>Choose a Postman Collection v2.1, Environment, OpenAPI 3.x or Swagger 2.0 file (JSON or YAML).</p>
+<button type=button id=importDrop class=dropzone aria-label="Choose a collection or OpenAPI file, or drop one here"><span data-icon="download"></span><strong id=dropTitle>Choose a file or drop it here</strong><small>Postman / OpenAPI · .json, .yaml, .yml</small></button>
+<input type=file accept=".json,.yaml,.yml,application/json" id=file hidden aria-label="Collection or OpenAPI file">
+<textarea id=pasted placeholder="…or paste JSON / YAML here" aria-label="Paste JSON or YAML"></textarea>
 <div id=summary aria-live=polite></div>
 <p class=empty-hint>Review requests for secrets before committing collections.json. Variables are encrypted locally. Recognized request credentials are redacted. Scripts never run.</p>
 <div class="dialog-actions"><button type=button id=dismiss>Cancel</button><button type=button id=preview>Preview</button><button type=button class=primary id=confirmImport disabled>Import</button></div>
