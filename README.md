@@ -57,6 +57,8 @@ Finder launches use the rsman application data directory. To open an existing pr
 7. Click Compare to read a second response next to the current one. Pick another open tab (live) or pin a snapshot of the current response. Highlight differences marks changed, added and removed JSON keys, with ↑ and ↓ to jump between changes. Below 1600 px wide the request pane hides while comparing, and ⌘↵ still sends.
 8. Open Settings… from the rsman menu (⌘,) or the command palette to choose the theme, clear saved drafts, or install the `rsman-run` command.
 
+**Large collection libraries:** The sidebar toolbar (New request, search, collection controls) and Import from Postman stay visible while only the list scrolls. Search by request name, collection path, HTTP method or URL; matching folders open temporarily without changing your saved expansion state. Use the controls to expand/collapse all folders or reveal the current saved request. Folder counts show descendant requests; very large results load in pages. Drag the divider (double-click to reset) to resize; the width and folder expansion state are remembered locally. The search query and request URLs are not saved as sidebar preferences.
+
 Import Postman accepts collection v2.1 JSON, nested folders, inherited supported auth, raw, URL-encoded and multipart bodies, headers and query rows. Imported multipart file fields require selecting files locally. Collection variables become a local environment. Check warnings for skipped features. Scripts, advanced authorization, dynamic variables and multi-level variable resolution are outside this build.
 
 ### Holiday effects
@@ -106,7 +108,7 @@ Optional JavaScript is disabled by default. Enable it in the request’s Tests t
 test("Returns an order", () => response.status === 200 && Boolean(response.json?.order?.id))
 ```
 
-Use **⌘K** for the command palette. Type `@` to filter environments or `>` to filter actions. **⌘⇧E** opens the environment filter directly. **⌘L**, **⌘T**, **⌘S**, and **⌘Enter** focus the URL, open a new request, save, and send. **⌘W** closes the current tab, **⌘1**–**⌘9** jump to a tab, and **⌘B** toggles the sidebar. On Windows and Linux use Ctrl.
+Use **⌘K** for the command palette. Type `@` to filter environments or `>` to filter actions. **⌘⇧E** opens the environment filter directly. **⌘⇧F** focuses the collection search. **⌘L**, **⌘T**, **⌘S**, and **⌘Enter** focus the URL, open a new request, save, and send. **⌘W** closes the current tab, **⌘1**–**⌘9** jump to a tab, and **⌘B** toggles the sidebar. On Windows and Linux use Ctrl.
 
 The theme button in the top bar cycles system, dark, and light themes. While a request is in flight, **Cancel** aborts it and the elapsed time counts up in the response header. Redacted JSON responses can be copied or saved to a file. Binary responses such as images, PDFs and archives are saved unmodified after you confirm, with an extension chosen from Content-Type; other text responses are not saved. Any response can be searched in place (**Ctrl+F**). The JSON body editor highlights syntax, validates as you type, and formats with **Format JSON**; Raw bodies get the same editor without highlighting. Deleting a row, variable, environment, or tab offers Undo in a toast.
 
@@ -135,4 +137,4 @@ MIT — see [LICENSE](LICENSE). Third-party dependencies retain their own licens
 
 ## Verification and releases
 
-Run `npm test` and `npm run bench` from the repository root and `cargo test --manifest-path desktop/Cargo.toml` after building the script runtime. GitHub Actions builds the macOS DMG, Linux DEB and Windows installer. A version tag publishes the unsigned installers after all builds pass.
+Run `npm test` and `npm run bench` from the repository root and `cargo test --manifest-path desktop/Cargo.toml` after building the script runtime. The optional browser sidebar smoke test (`python scripts/test-sidebar-browser.py`, with Python Playwright and Chromium installed) runs the real frontend with a synthetic 12,791-request workspace; see its docstring for setup. GitHub Actions builds the macOS DMG, Linux DEB and Windows installer. A version tag publishes the unsigned installers after all builds pass.

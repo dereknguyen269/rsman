@@ -52,19 +52,37 @@
   </nav>
   <aside class="sidebar" aria-label="Request library">
     <div id="collectionView">
-      <button id="newRequest" class="new-request with-icon"><span data-icon="plus"></span>New request</button>
-      <div id="pinnedSection" hidden><div class="sidebar-label">Pinned</div><div id="pinnedItems"></div></div>
-      <div id="favoritesSection" hidden><div class="sidebar-label">Favorites</div><div id="favoritesItems"></div></div>
-      <div class="sidebar-label"><span>Collections</span><button id="folder" title="New collection" aria-label="New collection"><span data-icon="plus"></span></button></div>
-      <button id="reloadCollections" hidden>Reload collections</button>
-      <div id="tree"><p class="empty">No saved requests yet.</p></div>
+      <div class="library-header">
+        <button id="newRequest" class="new-request with-icon"><span data-icon="plus"></span>New request</button>
+        <div class="collection-search">
+          <span data-icon="search" aria-hidden="true"></span>
+          <input id="collectionSearch" type="search" aria-label="Search collections and requests" placeholder="Find requests…" spellcheck="false" autocomplete="off" title="Search name, folder, method or URL (Ctrl/⌘+Shift+F)">
+          <button id="clearCollectionSearch" class="icon-btn" type="button" aria-label="Clear collection search" title="Clear search" hidden><span data-icon="x" data-icon-size="14"></span></button>
+        </div>
+        <div class="sidebar-label collection-toolbar">
+          <span>Collections</span>
+          <div class="collection-controls">
+            <button id="revealRequest" class="icon-btn" title="Reveal current request" aria-label="Reveal current request" disabled><span data-icon="locate" data-icon-size="15"></span></button>
+            <button id="collapseCollections" class="icon-btn" title="Collapse all collections" aria-label="Collapse all collections"><span data-icon="collapse" data-icon-size="15"></span></button>
+            <button id="expandCollections" class="icon-btn" title="Expand all collections" aria-label="Expand all collections"><span data-icon="expand" data-icon-size="15"></span></button>
+            <button id="folder" class="icon-btn" title="New collection" aria-label="New collection"><span data-icon="plus" data-icon-size="16"></span></button>
+          </div>
+        </div>
+        <div id="collectionCount" class="collection-count" role="status" aria-live="polite"></div>
+        <button id="reloadCollections" hidden>Reload collections</button>
+      </div>
+      <div id="collectionScroll" tabindex="0" aria-label="Scrollable collections">
+        <details id="pinnedSection" class="quick-section" hidden><summary><span data-icon="pin" data-icon-size="14"></span><span>Pinned</span><span id="pinnedCount" class="collection-badge"></span></summary><div id="pinnedItems"></div></details>
+        <details id="favoritesSection" class="quick-section" hidden><summary><span data-icon="star" data-icon-size="14"></span><span>Favorites</span><span id="favoritesCount" class="collection-badge"></span></summary><div id="favoritesItems"></div></details>
+        <div id="tree" aria-label="Collection tree"><p class="empty">No saved requests yet.</p></div>
+      </div>
     </div>
     <div id="historyView" hidden>
-      <div class="sidebar-label" title="History is kept in memory for this session only and is lost on reload">History (this session)</div>
+      <div class="sidebar-label history-header" title="History is kept in memory for this session only and is lost on reload">History (this session)</div>
       <div id="recent"><p class="empty">Send a request to start your history. It is kept for this session only.</p></div>
     </div>
     <button id="postman" class="import-postman with-icon"><span data-icon="download"></span>Import from Postman</button>
-    <div id="resize" role="separator" aria-label="Collection sidebar width" aria-orientation="vertical" tabindex="0" aria-valuemin="160" aria-valuemax="360" aria-valuenow="240"></div>
+    <div id="resize" role="separator" aria-label="Collection sidebar width" aria-orientation="vertical" tabindex="0" aria-valuemin="160" aria-valuemax="520" aria-valuenow="280"></div>
   </aside>
   <div class="editors">
     <div class="tabs-bar">
