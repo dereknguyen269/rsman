@@ -8,7 +8,6 @@ permissions:
   contents: read
 jobs:
   build:
-    if: github.ref != 'refs/heads/main' || github.event_name != 'push' || github.event.head_commit.message != 'Publish verified rsman v0.3.0 artifacts'
     strategy:
       fail-fast: false
       matrix:
@@ -104,68 +103,3 @@ jobs:
           fi
         env:
           GH_TOKEN: ${{ github.token }}
-
-  publish_v030_recovery:
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.head_commit.message == 'Publish verified rsman v0.3.0 artifacts'
-    runs-on: ubuntu-latest
-    permissions:
-      actions: read
-      contents: write
-    concurrency:
-      group: rsman-release-v0.3.0
-      cancel-in-progress: false
-    env:
-      GH_TOKEN: ${{ github.token }}
-      VERIFIED_RUN: '51520737242'
-      VERIFIED_SHA: '4cee018bedb1fa82df032be81301a7aef59339b4'
-    steps:
-      - name: Verify completed build provenance
-        shell: bash
-        run: |
-          set -euo pipefail
-          actual=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VERIFIED_RUN" --jq .head_sha)
-          test "$actual" = "$VERIFIED_SHA"
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VERIFIED_RUN/jobs" > /tmp/jobs.json
-          for job in 'build (macos-latest)' 'build (windows-latest)' 'build (ubuntu-22.04)'; do
-            jq -e --arg job "$job" '.jobs | any(.name == $job and .conclusion == "success")' /tmp/jobs.json >/dev/null
-          done
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/51520737197" --jq .conclusion | grep -Fx success
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: 51520737242
-          repository: dereknguyen269/rsman
-          pattern: rsman-*
-          merge-multiple: true
-          path: dist
-      - name: Publish the four verified artifacts
-        shell: bash
-        run: |
-          set -euo pipefail
-          tag=v0.3.0
-          mapfile -d '' files < <(find dist -type f -print0)
-          [[ "${#files[@]}" == 4 ]] || { printf 'Unexpected artifacts:\n%s\n' "${files[@]}"; exit 1; }
-          for name in rsman_0.3.0_aarch64.dmg rsman_0.3.0_amd64.deb rsman_0.3.0_x64-setup.exe rsman-0.3.0.tgz; do
-            mapfile -d '' matches < <(find dist -type f -name "$name" -print0)
-            [[ "${#matches[@]}" == 1 && -s "${matches[0]}" ]] || { echo "Missing or duplicate $name" >&2; exit 1; }
-          done
-          sha256sum "${files[@]}"
-          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
-            echo "Release or tag already exists; refusing overwrite." >&2
-            exit 1
-          fi
-          cat > /tmp/rsman-v03-notes.md <<'NOTES'
-          ## What's new
-          - Native project workspaces and workspace-specific session restoration.
-          - Visual collection runner with assertions, isolated captures and redacted reports.
-          - OpenAPI 3.0/3.1 and Swagger 2.0 JSON/YAML import and preview.
-          - Improved large-collection navigation and responsive editor layouts.
-          - Smaller packages without removing the JavaScript sandbox or features.
-
-          ## Size and verification
-          The same-runner Apple Silicon candidate benchmark measured the installed app at 6.92 MB (8.42% smaller) and DMG at 3.69 MB (1.52% smaller) relative to the unoptimized v0.3 candidate. Actual release artifacts are attached.
-
-          ## Installation
-          Apple Silicon DMG (ad-hoc signed, not notarized), Windows x64 NSIS (unsigned), Debian/Ubuntu amd64 DEB and Node.js 22+ CLI tarball.
-          NOTES
-          gh release create "$tag" "${files[@]}" --repo "$GITHUB_REPOSITORY" --target "$VERIFIED_SHA" --title "rsman v0.3.0" --notes-file /tmp/rsman-v03-notes.md
