@@ -27,7 +27,7 @@
     "quickjs-emscripten-core": "0.32.0",
     "yaml": "2.9.1"
   },
-  "version": "0.2.6",
+  "version": "0.3.0",
   "bin": {
     "rsman-run": "./cli/rsman.mjs"
   },

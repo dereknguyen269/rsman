@@ -38,7 +38,7 @@ These are compressed installer/archive sizes, not installed app size. They do no
 Use a clean install on each supported OS; report the exact release, machine, OS, and method. Distinguish compressed installer size, installed footprint, cold/warm startup and idle/peak memory (include WebView processes). Run comparable request workloads against the same loopback fixture. Do not compare a compressed DMG against another app's installed footprint.
 
 
-## Package optimization (v0.3 candidate)
+## Package optimization (v0.3.0)
 
 The desktop WebView still embeds the same audited QuickJS JavaScript engine. The separate CLI resource now stores a Brotli-compressed copy, decoded only when optional tests are enabled. The build stages minified UI assets for Tauri in `ui-dist/`; source files, fonts, icons and license notices are unchanged. The packaged Node CLI also uses the compressed runtime. No network download is needed.
 
@@ -53,6 +53,15 @@ Local pre-packaging measurement at the same v0.3 source revision (2026-12-24):
 
 The desktop asset input plus CLI-runtime change saves 719,430 bytes after adding the CLI license resource. Tauri compresses embedded assets and the DMG has its own compression, so this is **not** an installed app or DMG size measurement. The CLI archive/unpacked measurements are actual npm package sizes, not desktop sizes.
 
-The **Packaging size benchmark** workflow builds the unoptimized and optimized revisions on the same Apple Silicon runner and records logical installed app bytes, executable bytes, resource bytes and compressed DMG bytes. The measurements are available in the job log and `macos-size-comparison` artifact. For the v0.3 PR the baseline is commit `7078da8`; subsequent packaging PRs compare the base revision. No installed size claim should be made before that build finishes.
+The **Packaging size benchmark** workflow builds the unoptimized and optimized revisions on the same Apple Silicon runner and records logical installed app bytes, executable bytes, resource bytes and compressed DMG bytes. The measurements are available in the job log and `macos-size-comparison` artifact. For the v0.3 PR the baseline is commit `7078da8`; subsequent packaging PRs compare the base revision. [The comparison on 2026-12-24](https://github.com/dereknguyen269/rsman/actions/runs/51513008565) measured both revisions on one macOS arm64 runner:
+
+| Measurement | Before | After | Saved |
+| --- | ---: | ---: | ---: |
+| Installed app (logical bytes) | 7,556,694 B | 6,920,253 B | 636,441 B (8.42%) |
+| Executable | 6,362,576 B | 6,362,576 B | 0 B |
+| Resources | 1,187,898 B | 551,201 B | 636,697 B (53.60%) |
+| Compressed DMG | 3,750,625 B | 3,693,755 B | 56,870 B (1.52%) |
+
+The comparison uses the two candidate revisions before the final version bump, not v0.2.6 versus v0.3.0. Actual released artifacts may differ slightly.
 
 To compare your own builds, run `npm ci`, `npm run build:script`, and `cargo tauri build --bundles dmg` in the desktop directory, then run `python3 scripts/measure-app-size.py desktop/target/release/bundle` from the repo root.

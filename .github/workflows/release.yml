@@ -65,7 +65,7 @@ jobs:
           if-no-files-found: error
   release:
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.head_commit.message == 'Release rsman v0.3.0')
     concurrency:
       group: rsman-release-${{ github.ref }}
       cancel-in-progress: false
@@ -85,6 +85,40 @@ jobs:
           if (( ${#files[@]} == 0 )); then
             echo "No release artifacts found" >&2
             exit 1
+          fi
+
+          # One-time authorized release for the version-bump commit on main.
+          # Normal version-tag releases retain their existing behavior below.
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            tag=v0.3.0
+            [[ "${#files[@]}" == 4 ]]
+            for name in rsman_0.3.0_aarch64.dmg rsman_0.3.0_amd64.deb rsman_0.3.0_x64-setup.exe rsman-0.3.0.tgz; do
+              [[ -s "dist/$name" ]] || { echo "Missing $name" >&2; exit 1; }
+            done
+            if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              echo "Release already exists; refusing overwrite." >&2
+              exit 1
+            fi
+            if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
+              echo "Tag already exists; refusing to move it." >&2
+              exit 1
+            fi
+            cat > /tmp/rsman-v03-notes.md <<'NOTES'
+          ## What's new
+          - Native project workspaces and workspace-specific session restoration.
+          - Visual collection runner with assertions, isolated captures and redacted reports.
+          - OpenAPI 3.0/3.1 and Swagger 2.0 JSON/YAML import and preview.
+          - Improved large-collection navigation and responsive editor layouts.
+          - Smaller packages without removing the JavaScript sandbox or features.
+
+          ## Size and verification
+          The same-runner Apple Silicon candidate benchmark measured the installed app at 6.92 MB (8.42% smaller) and DMG at 3.69 MB (1.52% smaller), relative to the unoptimized v0.3 candidate. Actual release artifacts are attached below.
+
+          ## Installation
+          macOS Apple Silicon DMG (ad-hoc signed, not notarized), Windows x64 NSIS installer (unsigned), Debian/Ubuntu amd64 package, and Node.js 22+ CLI tarball.
+          NOTES
+            gh release create "$tag" "${files[@]}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "rsman v0.3.0" --notes-file /tmp/rsman-v03-notes.md
+            exit 0
           fi
 
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
