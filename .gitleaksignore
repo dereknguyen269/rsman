@@ -1,0 +1,3 @@
+# Verified false positive: synthetic Basic-auth username in the historical redaction test.
+# Scope is this exact commit/file/rule/line fingerprint only; all other findings remain blocking.
+8e2064068d17f0c421d34df936a9237a42f9599d:production.test.mjs:generic-api-key:100
